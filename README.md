@@ -67,7 +67,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBM5HIXL5AR4O7TNZKYANPJM6FDRAQVSHEC7DMMSCRV33K57XGH2QBUV) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CCOO6VRMPEBJVI5GR7YK7EM45U2QGCK726SAANS7Q7NRG334KJWMBQHX); every transaction hash in [deployments/](deployments) |
-| Web demo: vendor and client side by side, two modules changing state live, wallet signing | in progress |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | done, walked through end to end on testnet (accept, deposit, deliver, approve, grace, read-only, dispute, settle) |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 
 ## How to run
@@ -82,6 +82,8 @@ stellar contract build            # target/wasm32v1-none/release/agreement.wasm
 cd sdk && npm install && npm test
 node dist/cli.js status <AGREEMENT_ID> stream support --network testnet
 ```
+
+Web demo: `cd demo && npm install && npm run dev`, then open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet). `?mock=1` runs it without a network.
 
 The scripts issue their own demo dollar token (`PTRUSD`), so they run without faucets or captchas. Any Stellar asset contract works as the agreement's token, including Circle's USDC.
 
