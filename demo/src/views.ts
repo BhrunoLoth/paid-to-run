@@ -309,7 +309,9 @@ function billing(v: ViewState): string {
             open && !deposited ? btn(v, "deposit", `Deposit ${fmtAmount(m.terms.amount)}`, { index: i, role: "client", kind: "primary" }) : "",
             open && delivered && deposited ? btn(v, "approve", "Approve delivery", { index: i, role: "client", kind: "primary" }) : "",
             open && delivered && deposited && !m.disputedAt ? btn(v, "dispute", "Dispute", { index: i, role: "client" }) : "",
-            open && deposited ? btn(v, "refund", "Refund", { index: i, role: "client", kind: "ghost" }) : "",
+            open && deposited && refundable(m, v.now)
+              ? btn(v, "refund", "Refund", { index: i, role: "client", kind: "ghost" })
+              : "",
           ].join("");
       return `<div class="bill-row tone-${st.tone}">
         <div class="bill-mod"><b>${esc(m.terms.module)}</b><span class="num">${tok(m.terms.amount)}</span></div>
@@ -413,4 +415,10 @@ export function logView(v: ViewState, entries: LogEntry[]): string {
       </li>`,
     )
     .join("")}</ol>`;
+}
+
+/** Mirrors the contract's refund rule, so the button only shows when it can work. */
+function refundable(m: Milestone, now: number): boolean {
+  if (now <= m.terms.deliverBy || m.onTime) return false;
+  return m.deliveredAt === 0 || m.disputedAt !== 0 || now < reviewEnds(m);
 }

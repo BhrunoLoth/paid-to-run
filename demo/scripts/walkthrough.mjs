@@ -86,6 +86,8 @@ await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
 await idle();
 await click('[data-act="dispute"][data-index="0"]');
+await page.waitForSelector("dialog[open]");
+await click('dialog [type="submit"]');
 await idle();
 await shot("08-disputed");
 await click('[data-act="settle"][data-index="0"]');

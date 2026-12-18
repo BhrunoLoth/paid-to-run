@@ -33,8 +33,23 @@ let erp: ErpData = loadErp();
 let setupSteps: SetupStep[] | null = null;
 let setupError: string | null = null;
 let settingUp = false;
-const log: LogEntry[] = [];
-let logId = 0;
+const LOG_KEY = `paid-to-run-demo:log:${MOCK ? "mock" : "testnet"}`;
+/** Activity survives a reload (per browser); pending entries are dropped. */
+const log: LogEntry[] = (() => {
+  try {
+    return (JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]") as LogEntry[]).filter((e) => e.status !== "pending");
+  } catch {
+    return [];
+  }
+})();
+function saveLog(): void {
+  try {
+    localStorage.setItem(LOG_KEY, JSON.stringify(log.filter((e) => e.status !== "pending")));
+  } catch {
+    /* storage full or disabled: the log just won't persist */
+  }
+}
+let logId = log.reduce((n, e) => Math.max(n, e.id), 0);
 let prevAccess: Record<string, AccessState> = {};
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -237,6 +252,7 @@ async function send(action: Action): Promise<boolean> {
   } finally {
     busy = null;
     busyLabel = "";
+    saveLog();
     await refresh();
   }
 }
@@ -291,6 +307,19 @@ function dialog(o: DialogOpts): void {
 }
 
 const val = (f: HTMLFormElement, name: string) => (f.elements.namedItem(name) as HTMLInputElement | null)?.value ?? "";
+
+function disputeDialog(index: number): void {
+  const m = snap!.milestones[index];
+  dialog({
+    title: `Dispute the ${m.terms.module} delivery`,
+    body: `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or 30 days pass without a deal and it is split in half.</p>`,
+    submit: "Sign and dispute",
+    danger: true,
+    onSubmit: () => {
+      void send({ fn: "dispute", index });
+    },
+  });
+}
 
 function deliverDialog(index: number): void {
   const m = snap!.milestones[index];
@@ -449,6 +478,7 @@ function resetDialog(): void {
     danger: true,
     onSubmit: () => {
       clearState(MOCK ? "mock" : "testnet");
+      localStorage.removeItem(LOG_KEY);
       resetErp();
       location.href = location.pathname + (MOCK ? "?mock=1" : "");
     },
@@ -535,7 +565,7 @@ function onAct(act: string, index: number): void {
       void send({ fn: "deposit", index });
       break;
     case "dispute":
-      void send({ fn: "dispute", index });
+      if (m) disputeDialog(index);
       break;
     case "refund":
       void send({ fn: "refund", index });
