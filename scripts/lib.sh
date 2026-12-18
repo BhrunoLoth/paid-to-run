@@ -21,6 +21,11 @@ st() {
   stellar "${args[@]}" 2>/dev/null | tail -n 1 | tr -d '"'
 }
 
+# Extracts the transaction hash from CLI output. The CLI 30.x prints it as
+# "Signing transaction: <hash>" and in the stellar.expert link ".../tx/<hash>";
+# it never prints the words "transaction hash".
+txhash() { grep -oE '(Signing transaction: |/tx/)[0-9a-f]{64}' | grep -oE '[0-9a-f]{64}' | tail -n 1 || true; }
+
 # Sends a contract call as a transaction and prints its hash.
 #   tx <source-identity> <contract-id> <fn> [args...]
 tx() {
@@ -29,12 +34,16 @@ tx() {
   out=$(stellar contract invoke --id "$id" --source "$src" --network "$NET" --send=yes -- "$@" 2>&1) || {
     echo "$out" >&2; return 1; }
   local h
-  h=$(grep -i 'transaction hash' <<<"$out" | grep -oE '[0-9a-f]{64}' | tail -n 1 || true)
+  h=$(txhash <<<"$out")
   echo "${h:-unknown}"
 }
 
-# Read-only call (simulated, no transaction).
-view() { local id=$1; shift; st contract invoke --id "$id" --source ptr-client -- "$@"; }
+# Read-only call (simulated, no transaction). Keeps the output as JSON (quotes
+# intact), so it can be written straight into deployments/*.json.
+view() {
+  local id=$1; shift
+  stellar contract invoke --id "$id" --source ptr-client --network "$NET" -- "$@" 2>/dev/null | tail -n 1
+}
 
 ensure_key() {
   if stellar keys address "$1" >/dev/null 2>&1; then
@@ -79,7 +88,7 @@ deploy_agreement() {
   out=$(stellar contract deploy --wasm "$WASM" --source ptr-vendor --network "$NET" -- \
     --vendor "$VENDOR" --client "$CLIENT" --token "$TOKEN" --terms "$1" 2>&1)
   AGREEMENT=$(grep -oE '\bC[A-Z2-7]{55}\b' <<<"$out" | tail -n 1)
-  TX_DEPLOY=$(grep -i 'transaction hash' <<<"$out" | grep -oE '[0-9a-f]{64}' | tail -n 1 || true)
+  TX_DEPLOY=$(txhash <<<"$out")
   [[ -n $AGREEMENT ]] || { echo "$out" >&2; return 1; }
   echo "agreement $AGREEMENT" >&2
 }
