@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="paid-to-run: a software deal neither side can hold hostage. Live demo on Stellar testnet." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23182131'/%3E%3Cpath d='M9 22V10h7a4 4 0 0 1 0 8H9' fill='none' stroke='%2346c69b' stroke-width='3'/%3E%3C/svg%3E" />
+    <title>paid-to-run demo</title>
+  </head>
+  <body class="no-agreement">
+    <header class="topbar">
+      <div class="tb-left">
+        <span class="wordmark">paid<span>-to-</span>run</span>
+        <span class="net" id="net">Testnet</span>
+      </div>
+      <div class="tb-info" id="tb-info"></div>
+      <div class="tb-right">
+        <div id="tb-clock"></div>
+        <button class="btn small ghost" data-act="keys">Keys</button>
+        <button class="btn small ghost" data-act="open">Open existing</button>
+        <button class="btn small" data-act="setup">New demo agreement</button>
+        <button class="btn small ghost danger-text" data-act="reset">Reset demo</button>
+      </div>
+    </header>
+    <main class="stage">
+      <section class="pane vendor" id="vendor" aria-label="Vendor console"></section>
+      <section class="pane client" id="client" aria-label="Client software"></section>
+      <div class="overlay" id="overlay" hidden></div>
+    </main>
+    <section class="log" aria-label="Transactions from this browser">
+      <h2>Activity from this browser</h2>
+      <div id="log-list"></div>
+    </section>
+    <dialog id="dlg"></dialog>
+    <div id="toasts" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

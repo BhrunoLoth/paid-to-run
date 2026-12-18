@@ -1,0 +1,347 @@
+/**
+ * `?mock=1`: the agreement contract's rules replayed in memory, with a clock
+ * that can run fast. Mirrors contracts/agreement/src/lib.rs closely enough to
+ * click through the whole flow without a network. Nothing here is on chain.
+ */
+import { Keypair } from "@stellar/stellar-sdk";
+import { ASSET_CODE, DISPUTE_PERIOD, demoTerms } from "./config";
+import { contractError } from "./errors";
+import { randomHex } from "./format";
+import type { DemoState } from "./store";
+import type { AccessInfo, AccessState, Action, Milestone, SetupResult, SetupStep, Snapshot, TxPhase, TxResult } from "./types";
+import { modulesOf, type Chain } from "./chain";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const LEDGER_SECS = 5;
+
+interface MockAgreement {
+  parties: { vendor: string; client: string; token: string };
+  milestones: Milestone[];
+  accepted: boolean;
+  owed: Map<string, bigint>;
+  balances: Map<string, bigint>;
+}
+
+export class MockChain implements Chain {
+  readonly kind = "mock" as const;
+  /** Mock keys are never real: the mock signs everything itself. */
+  readonly state: DemoState = { keys: {}, addresses: {} };
+  private agreements = new Map<string, MockAgreement>();
+  private genesis = Math.floor(Date.now() / 1000);
+  /** Clock anchor: chain time = anchorChain + (Date.now() - anchorReal) * speed. */
+  private anchorReal = Date.now();
+  private anchorChain = Date.now() / 1000;
+  private speedX = 1;
+  /** Latency of a mock transaction, ms per phase. */
+  latency = 450;
+
+  save(): void {}
+
+  now(): number {
+    return this.anchorChain + ((Date.now() - this.anchorReal) / 1000) * this.speedX;
+  }
+
+  get speed(): number {
+    return this.speedX;
+  }
+
+  setSpeed(x: number): void {
+    this.anchorChain = this.now();
+    this.anchorReal = Date.now();
+    this.speedX = x;
+  }
+
+  advance(secs: number): void {
+    this.anchorChain += secs;
+  }
+
+  txUrl(): null {
+    return null;
+  }
+
+  contractUrl(): null {
+    return null;
+  }
+
+  private ledger(): number {
+    return 1_200_000 + Math.floor((this.now() - this.genesis) / LEDGER_SECS);
+  }
+
+  private get(id: string): MockAgreement {
+    const a = this.agreements.get(id);
+    if (!a) throw new Error(`No agreement ${id.slice(0, 6)}… in the mock chain. Start a new demo agreement.`);
+    return a;
+  }
+
+  /* ---------- contract rules (lib.rs) */
+
+  private reviewEnds(m: Milestone): number {
+    return Math.max(m.deliveredAt, m.depositedAt) + m.terms.review;
+  }
+
+  private closed(m: Milestone): boolean {
+    return m.released || m.refunded;
+  }
+
+  access(a: MockAgreement, module: string, now: number): AccessInfo {
+    const mine = a.milestones.filter((m) => m.terms.module === module);
+    if (!mine.length) throw contractError(4);
+    if (!a.accepted) return { state: "Active", until: 0 };
+    if (mine.every((m) => m.released && m.paid === m.terms.amount)) return { state: "Perpetual", until: 0 };
+    let out: AccessInfo = { state: "Active", until: 0 };
+    for (const m of mine) {
+      if (m.depositedAt !== 0 || this.closed(m) || (m.deliverable === null && now > m.terms.deliverBy)) continue;
+      const graceEnd = m.terms.due + m.terms.grace;
+      const info: AccessInfo =
+        now <= m.terms.due
+          ? { state: "Active", until: m.terms.due }
+          : now <= graceEnd
+            ? { state: "Grace", until: graceEnd }
+            : { state: "ReadOnly", until: 0 };
+      out = worse(out, info);
+    }
+    return out;
+  }
+
+  private payOut(a: MockAgreement, contractId: string, to: string, amount: bigint): void {
+    if (amount <= 0n) return;
+    a.balances.set(contractId, (a.balances.get(contractId) ?? 0n) - amount);
+    a.balances.set(to, (a.balances.get(to) ?? 0n) + amount);
+  }
+
+  private apply(id: string, action: Action): void {
+    const a = this.get(id);
+    const now = Math.floor(this.now());
+    const ms = a.milestones;
+    const fn = action.fn;
+    const err = (code: number) => contractError(code, fn);
+    const at = (i: number) => {
+      const m = ms[i];
+      if (!m) throw err(2);
+      return m;
+    };
+    const release = (m: Milestone) => {
+      if (this.closed(m)) throw err(11);
+      if (m.depositedAt === 0) throw err(7);
+      if (m.deliveredAt === 0) throw err(8);
+      m.released = true;
+      m.paid = m.terms.amount;
+      this.payOut(a, id, a.parties.vendor, m.terms.amount);
+    };
+    const split = (m: Milestone, toVendor: bigint | null) => {
+      if (this.closed(m)) throw err(11);
+      if (m.depositedAt === 0) throw err(7);
+      const amount = m.terms.amount;
+      const v = toVendor ?? amount / 2n;
+      if (v < 0n || v > amount) throw err(1);
+      m.released = true;
+      m.paid = v;
+      this.payOut(a, id, a.parties.vendor, v);
+      this.payOut(a, id, a.parties.client, amount - v);
+    };
+
+    switch (action.fn) {
+      case "accept":
+        if (a.accepted) throw err(6);
+        a.accepted = true;
+        return;
+      case "deposit": {
+        if (!a.accepted) throw err(5);
+        const m = at(action.index);
+        if (m.depositedAt !== 0 || this.closed(m)) throw err(3);
+        const bal = a.balances.get(a.parties.client) ?? 0n;
+        if (bal < m.terms.amount) throw new Error("Not enough balance for that.");
+        a.balances.set(a.parties.client, bal - m.terms.amount);
+        a.balances.set(id, (a.balances.get(id) ?? 0n) + m.terms.amount);
+        m.depositedAt = Math.max(now, 1);
+        return;
+      }
+      case "deliver": {
+        if (!a.accepted) throw err(5);
+        const m = at(action.index);
+        if (this.closed(m)) throw err(11);
+        if (now <= m.terms.deliverBy) m.onTime = true;
+        m.deliverable = action.hash;
+        m.deliveredAt = Math.max(now, 1);
+        return;
+      }
+      case "approve": {
+        const m = at(action.index);
+        if (m.deliverable !== null && m.deliverable !== action.hash) throw err(13);
+        release(m);
+        return;
+      }
+      case "dispute": {
+        const m = at(action.index);
+        if (this.closed(m)) throw err(11);
+        if (m.depositedAt === 0) throw err(7);
+        if (m.deliverable === null) throw err(8);
+        if (m.disputedAt !== 0) throw err(12);
+        if (now >= this.reviewEnds(m)) throw err(15);
+        m.disputedAt = Math.max(now, 1);
+        return;
+      }
+      case "settle":
+        split(at(action.index), action.toVendor);
+        return;
+      case "release": {
+        const m = at(action.index);
+        if (m.deliveredAt === 0) throw err(8);
+        if (m.disputedAt !== 0) {
+          if (now < m.disputedAt + DISPUTE_PERIOD) throw err(12);
+          split(m, null);
+          return;
+        }
+        if (now < this.reviewEnds(m)) throw err(9);
+        release(m);
+        return;
+      }
+      case "refund": {
+        const m = at(action.index);
+        if (this.closed(m)) throw err(11);
+        if (m.depositedAt === 0) throw err(7);
+        if (now <= m.terms.deliverBy) throw err(9);
+        const lateStillOpen = m.disputedAt !== 0 || now < this.reviewEnds(m);
+        if (m.onTime || (m.deliveredAt !== 0 && !lateStillOpen)) throw err(10);
+        m.refunded = true;
+        this.payOut(a, id, a.parties.client, m.terms.amount);
+        return;
+      }
+      case "extend": {
+        const m = at(action.index);
+        if (this.closed(m)) throw err(11);
+        if (m.depositedAt !== 0) throw err(3);
+        if (action.newDue <= m.terms.due) throw err(1);
+        m.terms.due = action.newDue;
+        return;
+      }
+      case "withdraw": {
+        const to = action.to === "vendor" ? a.parties.vendor : a.parties.client;
+        const owed = a.owed.get(to) ?? 0n;
+        if (owed === 0n) throw err(16);
+        a.owed.delete(to);
+        this.payOut(a, id, to, owed);
+        return;
+      }
+    }
+  }
+
+  /* ---------- Chain */
+
+  async read(contractId: string): Promise<Snapshot> {
+    await sleep(120);
+    const a = this.get(contractId);
+    const now = this.now();
+    const milestones = structuredClone(a.milestones);
+    const modules = modulesOf(milestones);
+    const access: Record<string, AccessInfo> = {};
+    for (const m of modules) access[m] = this.access(a, m, now);
+    return {
+      contractId,
+      ledger: this.ledger(),
+      ledgerTime: Math.floor(now),
+      readAt: Date.now(),
+      accepted: a.accepted,
+      parties: { ...a.parties },
+      milestones,
+      modules,
+      access,
+      owed: { vendor: a.owed.get(a.parties.vendor) ?? 0n, client: a.owed.get(a.parties.client) ?? 0n },
+      balances: {
+        vendor: a.balances.get(a.parties.vendor) ?? 0n,
+        client: a.balances.get(a.parties.client) ?? 0n,
+        contract: a.balances.get(contractId) ?? 0n,
+      },
+    };
+  }
+
+  async invoke(contractId: string, action: Action, _snap: Snapshot, onPhase: (p: TxPhase) => void): Promise<TxResult> {
+    onPhase("simulating");
+    await sleep(this.latency);
+    // Simulate on a copy first, exactly like an RPC simulation: errors surface before anything is sent.
+    const real = this.get(contractId);
+    const copy: MockAgreement = {
+      ...real,
+      milestones: structuredClone(real.milestones),
+      owed: new Map(real.owed),
+      balances: new Map(real.balances),
+    };
+    this.agreements.set(contractId, copy);
+    try {
+      this.apply(contractId, action);
+    } finally {
+      this.agreements.set(contractId, real);
+    }
+    onPhase("signing");
+    await sleep(this.latency / 3);
+    onPhase("sending");
+    await sleep(this.latency / 2);
+    onPhase("confirming");
+    await sleep(this.latency);
+    this.apply(contractId, action);
+    return { hash: randomHex(32), ledger: this.ledger() };
+  }
+
+  async setup(onStep: (steps: SetupStep[]) => void): Promise<SetupResult> {
+    const steps: SetupStep[] = [
+      { id: "keys", label: "Create vendor, client and issuer keys in this browser", state: "todo" },
+      { id: "fund", label: "Fund the three accounts with friendbot", state: "todo" },
+      { id: "issue", label: `Issue ${ASSET_CODE}: trustlines, 1000 to the client`, state: "todo" },
+      { id: "sac", label: `Deploy the ${ASSET_CODE} token contract`, state: "todo" },
+      { id: "deploy", label: "Vendor proposes the agreement (deploy with terms)", state: "todo" },
+    ];
+    const vendor = Keypair.random().publicKey();
+    const client = Keypair.random().publicKey();
+    const token = fakeContractId();
+    const contractId = fakeContractId();
+    for (const s of steps) {
+      s.state = "doing";
+      onStep(steps.map((x) => ({ ...x })));
+      await sleep(this.latency);
+      s.state = "done";
+      if (s.id !== "keys" && s.id !== "fund") s.txHash = randomHex(32);
+      if (s.id === "deploy") s.detail = contractId;
+    }
+    onStep(steps.map((x) => ({ ...x })));
+    const now = Math.floor(this.now());
+    this.agreements.set(contractId, {
+      parties: { vendor, client, token },
+      accepted: false,
+      owed: new Map(),
+      balances: new Map([[client, 1000n * 10_000_000n]]),
+      milestones: demoTerms(now).map((t) => ({
+        terms: { ...t },
+        depositedAt: 0,
+        deliveredAt: 0,
+        deliverable: null,
+        onTime: false,
+        disputedAt: 0,
+        released: false,
+        refunded: false,
+        paid: 0n,
+      })),
+    });
+    this.state.addresses = { vendor, client };
+    this.state.contractId = contractId;
+    this.state.token = token;
+    return { contractId, token };
+  }
+
+  canSign(): boolean {
+    return true;
+  }
+}
+
+function fakeContractId(): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const a = new Uint8Array(55);
+  crypto.getRandomValues(a);
+  return "C" + [...a].map((b) => alphabet[b % 32]).join("");
+}
+
+const RANK: Record<AccessState, number> = { Perpetual: 0, Active: 1, Grace: 2, ReadOnly: 3 };
+function worse(a: AccessInfo, b: AccessInfo): AccessInfo {
+  if (RANK[a.state] < RANK[b.state]) return b;
+  if (RANK[a.state] > RANK[b.state]) return a;
+  return a.until === 0 || (b.until !== 0 && b.until < a.until) ? b : a;
+}
