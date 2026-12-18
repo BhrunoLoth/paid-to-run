@@ -16,7 +16,7 @@ export const NETWORK = {
  * TODO: replace after the next redeploy (scripts/deploy-testnet.sh prints it as
  * "wasm sha256 ..." and writes it to deployments/testnet.json).
  */
-export const AGREEMENT_WASM_HASH = "e5da057d8a622ec74554009a7f35dd626180b3a17d8bf9dcb74579b9242342d7";
+export const AGREEMENT_WASM_HASH = "9e24058927c864100a07b98a7315c06e3d63f223b7cf9f521804b1cb878dc415";
 
 /** Demo dollar token, issued by a fresh issuer key on every setup. 7 decimals. */
 export const ASSET_CODE = "PTRUSD";
