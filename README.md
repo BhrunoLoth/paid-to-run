@@ -9,7 +9,7 @@
 | Grace period over | `ReadOnly`: the client keeps reading and exporting their data, nothing is deleted |
 | Every milestone paid | `Perpetual` |
 
-Both parties sign the terms when the agreement is created. Payments go from the client to the vendor through the contract, in USDC on Stellar. The vendor records the hash of each delivery on chain.
+The vendor proposes the terms by deploying the agreement, the client signs them with `accept`, and until then the agreement governs nothing. Payments go from the client to the vendor through the contract, in USDC on Stellar. The vendor records the hash of each delivery on chain.
 
 > Status: **work in progress** (Stellar Hacks: Full Orbit, December 2026). What is done, what is simulated and what is not protected is listed below and kept up to date.
 
@@ -23,7 +23,8 @@ Payment platforms move money. They don't make the software, the delivery and the
 
 | Piece | State |
 |---|---|
-| Agreement contract (milestones, pay, deliver, access) | done, 9 unit tests |
+| Agreement contract (propose, accept, pay, deliver, access) | done, 10 unit tests |
+| Testnet deploy script from scratch (`scripts/deploy-testnet.sh`) | done, first run pending |
 | TypeScript SDK (`access(module)` with cache and offline rule) | planned |
 | Demo app (a small product configurator with two modules) | planned |
 | Fleet of agreements on one shared executable (CAP-85) + freeze on settlement | planned |
@@ -34,9 +35,12 @@ Payment platforms move money. They don't make the software, the delivery and the
 Requirements: Rust with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later.
 
 ```bash
-cargo test                 # unit tests
-stellar contract build     # builds target/wasm32v1-none/release/agreement.wasm
+cargo test                       # unit tests
+stellar contract build           # builds target/wasm32v1-none/release/agreement.wasm
+./scripts/deploy-testnet.sh      # fresh accounts, demo token and one agreement on testnet
 ```
+
+The deploy script uses a demo dollar token (`PTRUSD`) that it issues itself, so it runs without faucets or captchas. Any Stellar asset contract works as the agreement's token, including Circle's testnet USDC.
 
 ## What it does not protect
 

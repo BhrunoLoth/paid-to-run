@@ -17,8 +17,12 @@
 //! | every milestone paid                        | `Perpetual` |
 //!
 //! `ReadOnly` never means "delete" or "lock out": the client always keeps
-//! reading and exporting their own data. That rule is part of the terms both
-//! parties sign in the constructor.
+//! reading and exporting their own data.
+//!
+//! Lifecycle: the vendor deploys the agreement with the proposed terms
+//! (constructor), the client signs them with `accept`, and only then can
+//! milestones be paid. Until the client accepts, every module is `Active`:
+//! an agreement the client never signed governs nothing.
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
@@ -87,12 +91,20 @@ pub enum Error {
     MilestoneNotFound = 2,
     AlreadyPaid = 3,
     ModuleNotFound = 4,
+    NotAccepted = 5,
+    AlreadyAccepted = 6,
 }
 
 #[contracttype]
 enum Key {
     Parties,
     Milestones,
+    Accepted,
+}
+
+#[contractevent(topics = ["accepted"])]
+pub struct Accepted {
+    pub client: Address,
 }
 
 #[contractevent(topics = ["delivered"])]
@@ -119,7 +131,7 @@ pub struct Agreement;
 
 #[contractimpl]
 impl Agreement {
-    /// Both parties sign the terms when the agreement is created.
+    /// The vendor creates the agreement with the proposed terms.
     pub fn __constructor(
         env: Env,
         vendor: Address,
@@ -128,7 +140,6 @@ impl Agreement {
         terms: Vec<MilestoneTerms>,
     ) -> Result<(), Error> {
         vendor.require_auth();
-        client.require_auth();
         if terms.is_empty() || vendor == client {
             return Err(Error::InvalidTerms);
         }
@@ -155,6 +166,26 @@ impl Agreement {
         Ok(())
     }
 
+    /// The client signs the proposed terms. Payments are possible only after this.
+    pub fn accept(env: Env) -> Result<(), Error> {
+        if Self::accepted(env.clone()) {
+            return Err(Error::AlreadyAccepted);
+        }
+        let parties = Self::parties(env.clone());
+        parties.client.require_auth();
+        env.storage().instance().set(&Key::Accepted, &true);
+        Accepted {
+            client: parties.client,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Whether the client has signed the terms.
+    pub fn accepted(env: Env) -> bool {
+        env.storage().instance().get(&Key::Accepted).unwrap_or(false)
+    }
+
     /// Vendor records the hash of what was delivered for a milestone.
     /// Can be called again to record a newer delivery.
     pub fn deliver(env: Env, index: u32, hash: BytesN<32>) -> Result<(), Error> {
@@ -171,6 +202,9 @@ impl Agreement {
 
     /// Client pays a milestone. The token goes straight to the vendor.
     pub fn pay(env: Env, index: u32) -> Result<(), Error> {
+        if !Self::accepted(env.clone()) {
+            return Err(Error::NotAccepted);
+        }
         let parties = Self::parties(env.clone());
         parties.client.require_auth();
         let mut ms = Self::milestones(env.clone());
@@ -200,6 +234,15 @@ impl Agreement {
     /// What the software may do with `module` right now.
     pub fn access(env: Env, module: Symbol) -> Result<AccessInfo, Error> {
         let ms = Self::milestones(env.clone());
+        if !ms.iter().any(|m| m.terms.module == module) {
+            return Err(Error::ModuleNotFound);
+        }
+        if !Self::accepted(env.clone()) {
+            return Ok(AccessInfo {
+                state: Access::Active,
+                until: 0,
+            });
+        }
         if ms.iter().all(|m| m.paid_at != 0) {
             return Ok(AccessInfo {
                 state: Access::Perpetual,
@@ -207,7 +250,6 @@ impl Agreement {
             });
         }
         let now = env.ledger().timestamp();
-        let mut found = false;
         // Worst state across the module's milestones wins.
         let mut best = AccessInfo {
             state: Access::Active,
@@ -217,7 +259,6 @@ impl Agreement {
             if m.terms.module != module {
                 continue;
             }
-            found = true;
             if m.paid_at != 0 {
                 continue;
             }
@@ -239,9 +280,6 @@ impl Agreement {
                 }
             };
             best = worse(best, info);
-        }
-        if !found {
-            return Err(Error::ModuleNotFound);
         }
         Ok(best)
     }

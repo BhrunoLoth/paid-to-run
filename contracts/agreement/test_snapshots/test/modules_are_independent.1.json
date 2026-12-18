@@ -146,101 +146,17 @@
           },
           "sub_invocations": []
         }
-      ],
+      ]
+    ],
+    [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
         {
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
-              "function_name": "__constructor",
-              "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                },
-                {
-                  "address": "CCABDO7UZXYE4W6GVSEGSNNZTKSLFQGKXXQTH6OX7M7GKZ4Z6CUJNGZN"
-                },
-                {
-                  "vec": [
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "amount"
-                          },
-                          "val": {
-                            "i128": "300"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "due"
-                          },
-                          "val": {
-                            "u64": "864000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "grace"
-                          },
-                          "val": {
-                            "u64": "432000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "module"
-                          },
-                          "val": {
-                            "symbol": "inventory"
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "amount"
-                          },
-                          "val": {
-                            "i128": "400"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "due"
-                          },
-                          "val": {
-                            "u64": "1728000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "grace"
-                          },
-                          "val": {
-                            "u64": "432000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "module"
-                          },
-                          "val": {
-                            "symbol": "reports"
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
+              "function_name": "accept",
+              "args": []
             }
           },
           "sub_invocations": []
@@ -376,6 +292,18 @@
                     "wasm": "2a328055ea55cfba1e2fb7bd557ac5c7dc07d6bde588834cb02fc953a00ee8c2"
                   },
                   "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Accepted"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bool": true
+                      }
+                    },
                     {
                       "key": {
                         "vec": [

@@ -51,9 +51,11 @@ fn setup<'a>() -> Setup<'a> {
         Agreement,
         (vendor.clone(), client.clone(), sac.address(), terms),
     );
+    let agreement = AgreementClient::new(&env, &id);
+    agreement.accept();
     Setup {
         token: TokenClient::new(&env, &sac.address()),
-        agreement: AgreementClient::new(&env, &id),
+        agreement,
         env,
         vendor,
         client,
@@ -181,4 +183,35 @@ fn constructor_rejects_bad_terms() {
         env.register(Agreement, (vendor, client, token, bad))
     }));
     assert!(r.is_err());
+}
+
+#[test]
+fn client_must_accept_before_paying() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    let terms = vec![
+        &env,
+        MilestoneTerms {
+            module: symbol_short!("inventory"),
+            amount: 300,
+            due: 10,
+            grace: 5,
+        },
+    ];
+    let id = env.register(Agreement, (vendor, client.clone(), sac.address(), terms));
+    let a = AgreementClient::new(&env, &id);
+
+    // Unsigned agreement governs nothing, even long past due.
+    env.ledger().set_timestamp(1_000);
+    assert_eq!(a.access(&symbol_short!("inventory")).state, Access::Active);
+    assert_eq!(a.try_pay(&0), Err(Ok(Error::NotAccepted)));
+
+    a.accept();
+    assert_eq!(env.auths()[0].0, client);
+    assert!(a.accepted());
+    assert_eq!(a.access(&symbol_short!("inventory")).state, Access::ReadOnly);
+    assert_eq!(a.try_accept(), Err(Ok(Error::AlreadyAccepted)));
 }
