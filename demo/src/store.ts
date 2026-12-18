@@ -18,6 +18,10 @@ export interface DemoState {
     issued?: boolean;
     sac?: boolean;
     startedAt?: number;
+    /** A transaction sent but not yet confirmed: its hash is saved first, so a retry checks it instead of sending twice. */
+    pending?: { step: string; hash: string; validUntil: number };
+    /** Deploy salt, kept across retries so at most one agreement is ever deployed. */
+    salt?: string;
   };
 }
 

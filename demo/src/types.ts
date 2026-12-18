@@ -5,6 +5,12 @@ export interface AccessInfo {
   state: AccessState;
   /** Unix seconds when the state is expected to change, 0 if never. */
   until: number;
+  /** From the SDK (`PaidToRun.canWrite`): may the software create and change data? */
+  canWrite?: boolean;
+  /** From the SDK: a fresh chain answer, its cache, or the offline rule. */
+  source?: "chain" | "cache" | "offline";
+  /** When the chain last answered for this module (ms), null if never. */
+  checkedAt?: number | null;
 }
 
 export interface Terms {
@@ -27,6 +33,8 @@ export interface Milestone {
   released: boolean;
   refunded: boolean;
   paid: bigint;
+  /** Closed by the half-and-half split after an unresolved dispute: the module stays restricted. */
+  splitByTimeout: boolean;
 }
 
 export interface Parties {

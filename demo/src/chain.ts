@@ -15,20 +15,32 @@ import {
   Contract,
   Keypair,
   Operation,
+  StrKey,
   TransactionBuilder,
   authorizeEntry,
+  hash as sha256,
   nativeToScVal,
   rpc,
   scValToNative,
   xdr,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import type { PaidToRun } from "../../sdk/src/index";
+import { readAccess, testnetAccess } from "./access";
 import { AGREEMENT_WASM_HASH, ASSET_CODE, CLIENT_MINT, NETWORK, demoTerms, type TermsInput } from "./config";
-import { ContractError, contractError, humanError, parseContractError } from "./errors";
+import {
+  ContractError,
+  NotAgreementError,
+  TimeoutError,
+  TokenError,
+  UncertainTxError,
+  contractError,
+  humanError,
+  parseContractError,
+  tokenError,
+} from "./errors";
 import { loadState, saveState, type DemoState } from "./store";
 import type {
-  AccessInfo,
-  AccessState,
   Action,
   Milestone,
   Parties,
@@ -44,7 +56,7 @@ export interface Chain {
   readonly kind: "testnet" | "mock";
   /** Chain clock in unix seconds (the mock's runs fast on demand). */
   now(): number;
-  /** Keys, addresses and the current agreement for this mode. */
+  /** Keys, addresses and the visitor's own agreement for this mode. */
   readonly state: DemoState;
   save(): void;
   read(contractId: string): Promise<Snapshot>;
@@ -125,16 +137,9 @@ export function parseMilestone(n: Record<string, unknown>): Milestone {
     released: Boolean(n.released),
     refunded: Boolean(n.refunded),
     paid: big(n.paid),
+    // Agreements deployed before this field existed decode it as absent (false).
+    splitByTimeout: Boolean(n.split_by_timeout),
   };
-}
-
-export function parseAccessInfo(n: unknown): AccessInfo {
-  const v = n as { state: unknown; until: unknown };
-  const tag = Array.isArray(v.state) ? v.state[0] : v.state;
-  const states: AccessState[] = ["Active", "Grace", "ReadOnly", "Perpetual"];
-  const state = states.find((s) => s === String(tag));
-  if (!state) throw new Error(`unexpected access state: ${String(tag)}`);
-  return { state, until: num(v.until) };
 }
 
 export function modulesOf(ms: Milestone[]): string[] {
@@ -193,6 +198,52 @@ function callArgs(action: Action, snap: Snapshot): { fn: string; args: xdr.ScVal
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Every RPC call gives up after this long: a hung RPC never freezes the page. */
+export const RPC_TIMEOUT_MS = 15_000;
+/** How long a sent transaction is polled for before its outcome is called unknown. */
+const CONFIRM_MS = 60_000;
+/** Validity of a transaction, counted on the ledger's clock. */
+const TX_VALID_SECS = 120;
+
+export function withTimeout<T>(p: Promise<T>, what: string, ms = RPC_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new TimeoutError(what, ms)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Two tabs with the same keys would build transactions on the same sequence
+ * number and one would be lost. All submits from this browser take turns.
+ */
+function withTxLock<T>(f: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  return locks?.request ? (locks.request("ptr-tx", f) as Promise<T>) : f();
+}
+
+const toHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+const SAME_ACCOUNT = "Another tab may have used the same account; reload to see the real state.";
+
+/** A simulation the RPC answered with an error that isn't a contract error. */
+class SimError extends Error {}
+
+/** The agreement's address, derived like the host does from deployer + salt. */
+export function deployedContractId(deployer: string, salt: Uint8Array, passphrase: string): string {
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
+    new xdr.HashIdPreimageContractId({
+      networkId: sha256(new TextEncoder().encode(passphrase)),
+      contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+        new xdr.ContractIdPreimageFromAddress({ address: new Address(deployer).toScAddress(), salt }),
+      ),
+    }),
+  );
+  return StrKey.encodeContract(sha256(preimage.toXdr()));
+}
+
 export class TestnetChain implements Chain {
   readonly kind = "testnet" as const;
   readonly state: DemoState;
@@ -200,8 +251,11 @@ export class TestnetChain implements Chain {
   /** Read-only calls are simulated from a random, unfunded account. */
   private readonly viewer = Keypair.random().publicKey();
   private partiesCache = new Map<string, { parties: Parties; modules: string[] }>();
+  /** One SDK client per agreement: module access is read through `PaidToRun`. */
+  private sdk = new Map<string, PaidToRun>();
   /** Local clock minus chain clock, in seconds, when they disagree by > 10 s. */
   private skew = 0;
+  private clockSynced = false;
 
   constructor() {
     this.state = loadState("testnet");
@@ -230,43 +284,84 @@ export class TestnetChain implements Chain {
 
   /* ---------- reads */
 
-  private async view(contractId: string, fn: string, args: xdr.ScVal[] = []): Promise<{ value: unknown; ledger: number }> {
-    const tx = new TransactionBuilder(new Account(this.viewer, "0"), {
-      fee: BASE_FEE,
-      networkPassphrase: NETWORK.passphrase,
-    })
-      .addOperation(new Contract(contractId).call(fn, ...args))
-      .setTimeout(30)
-      .build();
-    const sim = await this.server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) {
-      throw parseContractError(sim.error, fn) ?? new Error(`${fn}: ${sim.error.split("\n")[0]}`);
+  /** Timebounds on the ledger's clock (skew-corrected), not the visitor's. */
+  private validUntil(): number {
+    return Math.floor(this.now()) + TX_VALID_SECS;
+  }
+
+  private builder(source: Account, fee: string): TransactionBuilder {
+    return new TransactionBuilder(source, { fee, networkPassphrase: NETWORK.passphrase }).setTimebounds(0, this.validUntil());
+  }
+
+  private noteLedgerTime(closeTime: number): void {
+    if (!Number.isFinite(closeTime) || closeTime <= 0) return;
+    const skew = Date.now() / 1000 - closeTime;
+    this.skew = Math.abs(skew) > 10 ? skew : 0;
+    this.clockSynced = true;
+  }
+
+  /** Before the first transaction, learn the ledger's clock (best effort). */
+  private async syncClock(): Promise<void> {
+    if (this.clockSynced) return;
+    try {
+      const l = await withTimeout(this.server.getLatestLedger(), "the latest ledger");
+      this.noteLedgerTime(Number(l.closeTime));
+    } catch {
+      /* keep the local clock */
     }
-    if (!sim.result) throw new Error(`${fn}: the simulation returned no result`);
+  }
+
+  private async view(contractId: string, fn: string, args: xdr.ScVal[] = []): Promise<{ value: unknown; ledger: number }> {
+    const tx = this.builder(new Account(this.viewer, "0"), BASE_FEE)
+      .addOperation(new Contract(contractId).call(fn, ...args))
+      .build();
+    const sim = await withTimeout(this.server.simulateTransaction(tx), `a read of ${fn}`);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw parseContractError(sim.error, fn, contractId) ?? new SimError(`${fn}: ${sim.error.split("\n")[0]}`);
+    }
+    if (!sim.result) throw new SimError(`${fn}: the simulation returned no result`);
     return { value: scValToNative(sim.result.retval), ledger: sim.latestLedger };
+  }
+
+  private access(contractId: string): PaidToRun {
+    let p = this.sdk.get(contractId);
+    if (!p) this.sdk.set(contractId, (p = testnetAccess(contractId, NETWORK.rpcUrl, NETWORK.passphrase)));
+    return p;
   }
 
   async read(contractId: string): Promise<Snapshot> {
     let fixed = this.partiesCache.get(contractId);
-    const ledgerP = this.server.getLatestLedger().catch(() => null);
+    const ledgerP = withTimeout(this.server.getLatestLedger(), "the latest ledger").catch(() => null);
+    // A contract that answers, but not like an agreement, is named as such (not a raw host error).
+    const notAgreement = (e: unknown): never => {
+      if (e instanceof SimError || e instanceof ContractError || e instanceof TokenError) throw new NotAgreementError();
+      throw e;
+    };
     const [msR, accR, partiesR] = await Promise.all([
-      this.view(contractId, "milestones"),
-      this.view(contractId, "accepted"),
-      fixed ? Promise.resolve(null) : this.view(contractId, "parties"),
+      this.view(contractId, "milestones").catch(notAgreement),
+      this.view(contractId, "accepted").catch(notAgreement),
+      fixed ? Promise.resolve(null) : this.view(contractId, "parties").catch(notAgreement),
     ]);
-    const milestones = (msR.value as Record<string, unknown>[]).map(parseMilestone);
-    if (!fixed) {
-      const p = partiesR!.value as Record<string, string>;
-      fixed = { parties: { vendor: p.vendor, client: p.client, token: p.token }, modules: modulesOf(milestones) };
-      this.partiesCache.set(contractId, fixed);
+    let milestones: Milestone[];
+    try {
+      milestones = (msR.value as Record<string, unknown>[]).map(parseMilestone);
+      if (!milestones.length) throw new Error("no milestones");
+      if (!fixed) {
+        const p = partiesR!.value as Record<string, string>;
+        if (!p?.vendor || !p.client || !p.token) throw new Error("no parties");
+        fixed = { parties: { vendor: String(p.vendor), client: String(p.client), token: String(p.token) }, modules: modulesOf(milestones) };
+      }
+    } catch {
+      throw new NotAgreementError();
     }
+    this.partiesCache.set(contractId, fixed);
     const { parties, modules } = fixed;
     const balance = (who: string) =>
       this.view(parties.token, "balance", [addr(who)])
         .then((r) => big(r.value))
         .catch(() => null);
-    const [accessR, owedV, owedC, balV, balC, balK, latest] = await Promise.all([
-      Promise.all(modules.map((m) => this.view(contractId, "access", [sym(m)]))),
+    const [access, owedV, owedC, balV, balC, balK, latest] = await Promise.all([
+      readAccess(this.access(contractId), modules),
       this.view(contractId, "owed", [addr(parties.vendor)]),
       this.view(contractId, "owed", [addr(parties.client)]),
       balance(parties.vendor),
@@ -274,15 +369,10 @@ export class TestnetChain implements Chain {
       balance(contractId),
       ledgerP,
     ]);
-    const access: Record<string, AccessInfo> = {};
-    modules.forEach((m, i) => (access[m] = parseAccessInfo(accessR[i].value)));
-    const ledger = Math.max(msR.ledger, accR.ledger, ...accessR.map((r) => r.ledger), latest?.sequence ?? 0);
-    const closeTime = latest ? Number((latest as { closeTime?: string }).closeTime) : NaN;
+    const ledger = Math.max(msR.ledger, accR.ledger, latest?.sequence ?? 0);
+    const closeTime = latest ? Number(latest.closeTime) : NaN;
     const ledgerTime = Number.isFinite(closeTime) && closeTime > 0 ? closeTime : null;
-    if (ledgerTime) {
-      const skew = Date.now() / 1000 - ledgerTime;
-      this.skew = Math.abs(skew) > 10 ? skew : 0;
-    }
+    if (ledgerTime) this.noteLedgerTime(ledgerTime);
     return {
       contractId,
       ledger,
@@ -308,7 +398,7 @@ export class TestnetChain implements Chain {
       .map((r) => this.keypair(r)!);
     const { fn, args } = callArgs(action, snap);
     const op = Operation.invokeContractFunction({ contract: contractId, function: fn, args });
-    return this.submitSoroban(op, this.keypair(src)!, cosigners, fn, onPhase);
+    return this.submitSoroban(op, this.keypair(src)!, cosigners, fn, onPhase, contractId);
   }
 
   /**
@@ -321,22 +411,21 @@ export class TestnetChain implements Chain {
     cosigners: Keypair[],
     fn: string,
     onPhase: (p: TxPhase) => void = () => {},
+    agreementId?: string,
+    onHash?: (hash: string, validUntil: number) => void,
   ): Promise<TxResult & { returnValue?: xdr.ScVal }> {
     onPhase("simulating");
-    const acct = await this.server.getAccount(source.publicKey());
+    await this.syncClock();
+    // Inside the lock: the sequence number is read fresh, after any other tab's transaction.
+    return withTxLock(async () => {
+    const acct = await withTimeout(this.server.getAccount(source.publicKey()), "the account lookup");
     const seq = acct.sequenceNumber();
-    const build = (o: xdr.Operation) =>
-      new TransactionBuilder(new Account(source.publicKey(), seq), {
-        fee: "10000",
-        networkPassphrase: NETWORK.passphrase,
-      })
-        .addOperation(o)
-        .setTimeout(120)
-        .build();
+    const build = (o: xdr.Operation) => this.builder(new Account(source.publicKey(), seq), "10000").addOperation(o).build();
+    const simulate = (t: Transaction) => withTimeout(this.server.simulateTransaction(t), "the simulation");
 
     let tx = build(op);
-    let sim = await this.server.simulateTransaction(tx);
-    this.throwIfSimError(sim, fn);
+    let sim = await simulate(tx);
+    this.throwIfSimError(sim, fn, agreementId);
 
     if (cosigners.length) {
       onPhase("signing");
@@ -360,50 +449,92 @@ export class TestnetChain implements Chain {
       );
       const body = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func;
       tx = build(Operation.invokeHostFunction({ func: body, auth }));
-      sim = await this.server.simulateTransaction(tx);
-      this.throwIfSimError(sim, fn);
+      sim = await simulate(tx);
+      this.throwIfSimError(sim, fn, agreementId);
     }
 
     onPhase("signing");
     const prepared = rpc.assembleTransaction(tx, sim).build();
     prepared.sign(source);
-    return this.sendAndWait(prepared, onPhase, fn);
+    return this.sendAndWait(prepared, onPhase, fn, agreementId, onHash);
+    });
   }
 
-  private throwIfSimError(sim: rpc.Api.SimulateTransactionResponse, fn: string): void {
+  private throwIfSimError(sim: rpc.Api.SimulateTransactionResponse, fn: string, agreementId?: string): void {
     if (rpc.Api.isSimulationError(sim)) {
-      throw parseContractError(sim.error, fn) ?? new Error(`Simulation failed: ${sim.error.split("\n")[0]}`);
+      throw parseContractError(sim.error, fn, agreementId) ?? new Error(`Simulation failed: ${sim.error.split("\n")[0]}`);
     }
     if (rpc.Api.isSimulationRestore(sim)) {
       throw new Error("The agreement's ledger entries are archived and must be restored first (stellar contract restore).");
     }
   }
 
+  /**
+   * Sends and polls until the ledger says yes or no. The hash is known (and
+   * handed to `onHash`) before anything is sent, so an interrupted page can
+   * look the transaction up later instead of sending it twice. Network errors
+   * inside the loop don't end it: it keeps polling until the deadline.
+   */
   private async sendAndWait(
     tx: Transaction,
     onPhase: (p: TxPhase) => void,
     fnName?: string,
+    agreementId?: string,
+    onHash?: (hash: string, validUntil: number) => void,
   ): Promise<TxResult & { returnValue?: xdr.ScVal }> {
+    const hash = toHex(tx.hash());
+    const maxTime = Number(tx.timeBounds?.maxTime ?? this.validUntil());
+    onHash?.(hash, maxTime);
     onPhase("sending");
-    const sent = await this.server.sendTransaction(tx);
-    if (sent.status === "ERROR") {
-      const code = sent.errorResult?.result.type ?? "unknown";
-      throw new Error(`The network rejected the transaction (${code}).`);
+    try {
+      const sent = await withTimeout(this.server.sendTransaction(tx), "the submission");
+      if (sent.status === "ERROR") {
+        const code = String(sent.errorResult?.result.type ?? "unknown");
+        if (/BadSeq/i.test(code)) throw new Error(`The network refused the transaction (bad sequence number). ${SAME_ACCOUNT}`);
+        throw new Error(`The network rejected the transaction (${code}).`);
+      }
+      if (sent.status === "TRY_AGAIN_LATER") throw new Error("Testnet is busy. Try again in a few seconds.");
+    } catch (e) {
+      // No answer to the submission: it may still have gone through, so look for it below.
+      if (!(e instanceof TimeoutError)) throw e;
     }
-    if (sent.status === "TRY_AGAIN_LATER") throw new Error("Testnet is busy. Try again in a few seconds.");
     onPhase("confirming");
-    for (let i = 0; i < 60; i++) {
-      const r = await this.server.getTransaction(sent.hash);
-      if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-        return { hash: sent.hash, ledger: r.ledger, returnValue: r.returnValue };
+    const r = await this.waitFor(hash, Date.now() + CONFIRM_MS);
+    if (r === "failed") throw new Error(`Transaction ${hash.slice(0, 8)}… failed on chain.`);
+    if (r === "unknown") throw new UncertainTxError(`No confirmation after ${CONFIRM_MS / 1000} s, so it may have landed. ${SAME_ACCOUNT}`, hash);
+    if (r.status === rpc.Api.GetTransactionStatus.FAILED) {
+      const err = errorIn(r.diagnosticEventsXdr ?? [], fnName, agreementId);
+      throw err ?? new Error(`Transaction ${hash.slice(0, 8)}… failed on chain.`);
+    }
+    return { hash, ledger: r.ledger, returnValue: r.returnValue };
+  }
+
+  /** Polls a transaction until it succeeds, fails, or `deadline` (ms) passes ("unknown"). */
+  private async waitFor(
+    hash: string,
+    deadline: number,
+  ): Promise<rpc.Api.GetSuccessfulTransactionResponse | rpc.Api.GetFailedTransactionResponse | "failed" | "unknown"> {
+    for (;;) {
+      try {
+        const r = await withTimeout(this.server.getTransaction(hash), "the confirmation");
+        if (r.status === rpc.Api.GetTransactionStatus.SUCCESS || r.status === rpc.Api.GetTransactionStatus.FAILED) return r;
+      } catch {
+        /* a network error or a timeout: keep polling until the deadline */
       }
-      if (r.status === rpc.Api.GetTransactionStatus.FAILED) {
-        const code = contractCodeIn(r.diagnosticEventsXdr ?? []);
-        throw code ? contractError(code, fnName) : new Error(`Transaction ${sent.hash.slice(0, 8)}… failed on chain.`);
-      }
+      if (Date.now() > deadline) return "unknown";
       await sleep(1000);
     }
-    throw new Error(`No confirmation after 60 s for ${sent.hash.slice(0, 8)}…; check it on stellar.expert.`);
+  }
+
+  /**
+   * A transaction saved before an interrupted setup: did it land? Waits while
+   * it still could (until its timebounds pass on the ledger's clock).
+   */
+  private async settleSaved(p: { hash: string; validUntil: number }): Promise<rpc.Api.GetSuccessfulTransactionResponse | null> {
+    const deadline = Date.now() + Math.max(0, p.validUntil - this.now() + 15) * 1000;
+    const r = await this.waitFor(p.hash, Math.min(deadline, Date.now() + (TX_VALID_SECS + 30) * 1000));
+    if (r === "failed" || r === "unknown") return null;
+    return r.status === rpc.Api.GetTransactionStatus.SUCCESS ? r : null;
   }
 
   /* ---------- setup */
@@ -457,18 +588,35 @@ export class TestnetChain implements Chain {
     });
 
     const asset = new Asset(ASSET_CODE, kp("issuer").publicKey());
+    // Saves a transaction's hash before it is sent, so a retry never sends it twice.
+    const remember = (step: string) => (hash: string, validUntil: number) => {
+      s.setup!.pending = { step, hash, validUntil };
+      this.save();
+    };
+    const pendingFor = (step: string) => (s.setup?.pending?.step === step ? s.setup.pending : undefined);
     await run("issue", !!s.setup.issued, async () => {
-      const issuer = await this.server.getAccount(kp("issuer").publicKey());
-      const tx = new TransactionBuilder(issuer, { fee: "1000", networkPassphrase: NETWORK.passphrase })
-        .addOperation(Operation.changeTrust({ asset, source: kp("vendor").publicKey() }))
-        .addOperation(Operation.changeTrust({ asset, source: kp("client").publicKey() }))
-        .addOperation(Operation.payment({ destination: kp("client").publicKey(), asset, amount: CLIENT_MINT }))
-        .setTimeout(120)
-        .build();
-      tx.sign(kp("issuer"), kp("vendor"), kp("client"));
-      const r = await this.sendAndWait(tx, () => {});
-      set("issue", { txHash: r.hash });
+      // A retry after an interrupted mint: did the first one land? (trustline + payment are one transaction)
+      const saved = pendingFor("issue");
+      if (saved && (await this.settleSaved(saved))) {
+        set("issue", { txHash: saved.hash });
+      } else if (await this.hasTrustline(kp("client").publicKey(), asset)) {
+        // Already minted (its confirmation was lost before it could be saved): never mint twice.
+      } else {
+        await this.syncClock();
+        const r = await withTxLock(async () => {
+          const issuer = await withTimeout(this.server.getAccount(kp("issuer").publicKey()), "the account lookup");
+          const tx = this.builder(issuer, "1000")
+            .addOperation(Operation.changeTrust({ asset, source: kp("vendor").publicKey() }))
+            .addOperation(Operation.changeTrust({ asset, source: kp("client").publicKey() }))
+            .addOperation(Operation.payment({ destination: kp("client").publicKey(), asset, amount: CLIENT_MINT }))
+            .build();
+          tx.sign(kp("issuer"), kp("vendor"), kp("client"));
+          return this.sendAndWait(tx, () => {}, undefined, undefined, remember("issue"));
+        });
+        set("issue", { txHash: r.hash });
+      }
       s.setup!.issued = true;
+      delete s.setup!.pending;
     });
 
     s.token = asset.contractId(NETWORK.passphrase);
@@ -484,8 +632,26 @@ export class TestnetChain implements Chain {
     });
 
     await run("deploy", !!s.contractId, async () => {
-      const salt = new Uint8Array(32);
-      crypto.getRandomValues(salt);
+      // The salt is kept across retries: the same salt can only ever deploy one agreement,
+      // so a retry after a lost confirmation can't leave an orphan behind.
+      if (!s.setup!.salt) {
+        const fresh = new Uint8Array(32);
+        crypto.getRandomValues(fresh);
+        s.setup!.salt = toHex(fresh);
+        this.save();
+      }
+      const salt = hexToBytes(s.setup!.salt);
+      const expectedId = deployedContractId(kp("vendor").publicKey(), salt, NETWORK.passphrase);
+      const saved = pendingFor("deploy");
+      const landed = saved ? await this.settleSaved(saved) : null;
+      const existing = landed?.returnValue ? String(scValToNative(landed.returnValue)) : (await this.exists(expectedId)) ? expectedId : "";
+      if (/^C[A-Z2-7]{55}$/.test(existing)) {
+        s.contractId = existing;
+        delete s.setup!.pending;
+        set("deploy", { txHash: saved?.hash, detail: existing });
+        return;
+      }
+      await this.syncClock();
       const now = Math.floor(this.now());
       const op = Operation.createCustomContract({
         address: new Address(kp("vendor").publicKey()),
@@ -500,8 +666,14 @@ export class TestnetChain implements Chain {
       });
       let r;
       try {
-        r = await this.submitSoroban(op, kp("vendor"), [], "__constructor");
+        r = await this.submitSoroban(op, kp("vendor"), [], "__constructor", () => {}, undefined, remember("deploy"));
       } catch (e) {
+        if (/ExistingValue|already exists/i.test(String(e)) && (await this.exists(expectedId))) {
+          s.contractId = expectedId;
+          delete s.setup!.pending;
+          set("deploy", { detail: expectedId });
+          return;
+        }
         if (/MissingValue|wasm|code.*not.*found/i.test(String(e)) && !(e instanceof ContractError)) {
           throw new Error(
             `The agreement WASM (${AGREEMENT_WASM_HASH.slice(0, 8)}…) isn't on testnet. Upload it with "stellar contract upload" and update demo/src/config.ts.`,
@@ -512,6 +684,7 @@ export class TestnetChain implements Chain {
       const id = r.returnValue ? String(scValToNative(r.returnValue)) : "";
       if (!/^C[A-Z2-7]{55}$/.test(id)) throw new Error("The deploy succeeded but returned no contract ID.");
       s.contractId = id;
+      delete s.setup!.pending;
       set("deploy", { txHash: r.hash, detail: id });
     });
 
@@ -519,12 +692,45 @@ export class TestnetChain implements Chain {
     return { contractId: s.contractId!, token: s.token! };
   }
 
+  /** Does `account` already hold a trustline to `asset`? */
+  private async hasTrustline(account: string, asset: Asset): Promise<boolean> {
+    try {
+      await withTimeout(this.server.getTrustline(account, asset), "the trustline lookup");
+      return true;
+    } catch (e) {
+      if (e instanceof TimeoutError) throw e;
+      if (/not found|no trustline|404/i.test(String(e))) return false;
+      throw e;
+    }
+  }
+
+  /** Is there an agreement at `contractId`? */
+  private async exists(contractId: string): Promise<boolean> {
+    try {
+      await this.view(contractId, "accepted");
+      return true;
+    } catch (e) {
+      if (e instanceof TimeoutError) throw e;
+      return false;
+    }
+  }
+
   private async friendbot(address: string): Promise<void> {
-    const res = await fetch(`${NETWORK.friendbotUrl}?addr=${encodeURIComponent(address)}`);
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), RPC_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(`${NETWORK.friendbotUrl}?addr=${encodeURIComponent(address)}`, { signal: ctl.signal });
+    } catch (e) {
+      if (ctl.signal.aborted) throw new Error("Friendbot didn't answer within 15 s. Try again in a minute.");
+      throw e;
+    } finally {
+      clearTimeout(t);
+    }
     if (res.ok) return;
     // Friendbot refuses an account it already funded: that's fine.
     try {
-      await this.server.getAccount(address);
+      await withTimeout(this.server.getAccount(address), "the account lookup");
       return;
     } catch {
       throw new Error(`Friendbot couldn't fund ${address.slice(0, 6)}… (HTTP ${res.status}). Try again in a minute.`);
@@ -532,20 +738,31 @@ export class TestnetChain implements Chain {
   }
 }
 
-/** Finds a contract error code in the diagnostic events of a failed transaction. */
-function contractCodeIn(events: xdr.DiagnosticEvent[]): number | null {
+/**
+ * The contract error of a failed transaction, from its diagnostic events. An
+ * error raised by another contract than the agreement (the token) is a token
+ * error, even when the agreement passes it on with the same code.
+ */
+function errorIn(events: xdr.DiagnosticEvent[], fn?: string, agreementId?: string): ContractError | TokenError | null {
+  let mine: number | null = null;
   for (const d of events) {
     try {
       const body = d.event.body;
       if (body.type !== "v0") continue;
+      const from = d.event.contractId ? StrKey.encodeContract(d.event.contractId.value) : null;
       for (const v of [...body.v0.topics, body.v0.data]) {
-        if (v.type === "scvError" && v.error.type === "sceContract") return v.error.contractCode;
+        if (v.type === "scvError" && v.error.type === "sceContract") {
+          const code = v.error.contractCode;
+          if (agreementId && from && from !== agreementId) return tokenError(code);
+          mine ??= code;
+        }
       }
     } catch {
       /* not a v0 event */
     }
   }
-  return null;
+  if (mine === null) return null;
+  return fn === "deposit" && mine === 10 ? tokenError(10) : contractError(mine, fn);
 }
 
 /** Builds the agreement's constructor terms (exported for the offline self-test). */

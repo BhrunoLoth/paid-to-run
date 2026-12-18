@@ -2,12 +2,13 @@ import "@fontsource-variable/instrument-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
 
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { ASSET_CODE, POLL_MS } from "./config";
-import { TestnetChain, sourceRole, type Chain } from "./chain";
+import { writable } from "./access";
+import { RPC_TIMEOUT_MS, TestnetChain, sourceRole, withTimeout, type Chain } from "./chain";
 import { MockChain } from "./mock";
 import { download, inventoryCsv, loadErp, nextSku, resetErp, salesCsv, saveErp, usd, type ErpData, type Item } from "./erp";
-import { humanError } from "./errors";
+import { NotAgreementError, UncertainTxError, humanError } from "./errors";
 import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from "./format";
 import { clearState } from "./store";
 import type { AccessState, Action, Role, SetupStep, Snapshot, TxPhase } from "./types";
@@ -20,10 +21,18 @@ const MOCK = params.get("mock") === "1";
 const chain: Chain = MOCK ? new MockChain() : new TestnetChain();
 const mock = MOCK ? (chain as MockChain) : null;
 
-if (!MOCK && params.get("id")) {
-  chain.state.contractId = params.get("id")!;
-  chain.save();
-}
+/**
+ * An agreement opened by ID (`?id=` or "Open existing") lives in memory only:
+ * it never replaces this visitor's own agreement or keys in localStorage.
+ */
+let openedId: string | null = null;
+const urlId = params.get("id")?.trim().toUpperCase();
+if (urlId && urlId !== chain.state.contractId) openedId = urlId;
+const BAD_ID = "That isn't a valid contract ID: it starts with C and has 56 characters, with a checksum.";
+if (mock && params.get("preset") === "congress") openedId = mock.seedCongress();
+
+/** The agreement both panes show. */
+const currentId = (): string | undefined => openedId ?? chain.state.contractId;
 
 let snap: Snapshot | null = null;
 let readError: string | null = null;
@@ -34,29 +43,49 @@ let setupSteps: SetupStep[] | null = null;
 let setupError: string | null = null;
 let settingUp = false;
 const LOG_KEY = `paid-to-run-demo:log:${MOCK ? "mock" : "testnet"}`;
-/** Activity survives a reload (per browser); pending entries are dropped. */
-const log: LogEntry[] = (() => {
+const LOG_MAX = 30;
+function storedLog(): LogEntry[] {
   try {
     return (JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]") as LogEntry[]).filter((e) => e.status !== "pending");
   } catch {
     return [];
   }
-})();
+}
+/** Activity survives a reload (per browser); pending entries are dropped. */
+let log: LogEntry[] = storedLog();
+/** This tab's entries win over stored copies of the same id; the rest is merged in by time. */
+function mergeLog(mine: LogEntry[], stored: LogEntry[]): LogEntry[] {
+  const byId = new Map<number, LogEntry>(stored.map((e) => [e.id, e]));
+  for (const e of mine) byId.set(e.id, e);
+  return [...byId.values()].sort((a, b) => b.at - a.at).slice(0, LOG_MAX);
+}
+/** Other tabs write the same log: re-read and merge by id before saving, so none is lost. */
 function saveLog(): void {
+  log = mergeLog(log, storedLog());
   try {
     localStorage.setItem(LOG_KEY, JSON.stringify(log.filter((e) => e.status !== "pending")));
   } catch {
     /* storage full or disabled: the log just won't persist */
   }
 }
-let logId = log.reduce((n, e) => Math.max(n, e.id), 0);
+window.addEventListener("storage", (ev) => {
+  if (ev.key !== LOG_KEY) return;
+  log = mergeLog(log, storedLog());
+  render();
+});
+/** Ids unique across tabs: time plus a random tail. */
+const newLogId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 let prevAccess: Record<string, AccessState> = {};
+/** Module → when (ms) the green "Paid: editing is back" banner goes away. */
+let paidBack: Record<string, number> = {};
+const PAID_BACK_MS = 6000;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 /** Whether this browser can sign as `role` for the open agreement. */
 function canSign(role: Role): boolean {
-  if (MOCK) return true;
+  // The mock signs for its own agreement; one opened by ID has no keys here (Release works from any key).
+  if (MOCK) return !openedId || role === "issuer";
   const secret = chain.state.keys[role];
   if (!secret) return false;
   if (!snap || role === "issuer") return true;
@@ -64,7 +93,19 @@ function canSign(role: Role): boolean {
 }
 
 function viewState(): ViewState {
-  return { chain, snap, now: chain.now(), busy, busyLabel, canSign, erp, readError };
+  return {
+    chain,
+    snap,
+    now: chain.now(),
+    busy,
+    busyLabel,
+    canSign,
+    erp,
+    readError,
+    paidBack,
+    foreign: !!openedId,
+    hasOwn: !!chain.state.contractId && chain.state.contractId !== openedId,
+  };
 }
 
 /* --------------------------------------------------------------- render */
@@ -85,14 +126,23 @@ function render(): void {
   patch($("#client"), clientPane(v));
   patch($("#log-list"), logView(v, log));
   const overlay = $("#overlay");
-  const showSetup = !hasAgreement && (!chain.state.contractId || settingUp || setupError !== null);
+  const id = currentId();
+  const showSetup = !hasAgreement && (!id || settingUp || setupError !== null);
   overlay.hidden = !showSetup;
   if (showSetup) patch(overlay, setupView(v, setupSteps, setupError));
-  else if (!hasAgreement && chain.state.contractId) {
+  else if (!hasAgreement && id) {
     overlay.hidden = false;
-    patch(overlay, `<div class="setup"><p class="lede">Reading agreement ${esc(short(chain.state.contractId, 6, 6))} from ${MOCK ? "the mock chain" : "testnet"}…</p>${
-      readError ? `<p class="setup-err">${esc(readError)}</p><div class="setup-actions"><button class="btn primary" data-act="setup">New demo agreement</button><button class="btn ghost" data-act="open">Open another</button></div>` : ""
-    }</div>`);
+    const where = MOCK ? "the mock chain" : "testnet";
+    patch(
+      overlay,
+      readError
+        ? `<div class="setup"><h2 class="setup-h2">Couldn't read the agreement</h2><p class="lede">Agreement <code>${esc(short(id, 6, 6))}</code> on ${where}.</p><p class="setup-err">${esc(readError)}</p>${
+            readError.includes("isn't a paid-to-run agreement") || readError === BAD_ID ? "" : `<p class="fine">Retrying every few seconds.</p>`
+          }<div class="setup-actions">${
+            openedId && chain.state.contractId ? `<button class="btn primary" data-act="mine">Back to my agreement</button>` : ""
+          }<button class="btn ${openedId && chain.state.contractId ? "ghost" : "primary"}" data-act="setup">New demo agreement</button><button class="btn ghost" data-act="open">Open another</button></div></div>`
+        : `<div class="setup"><p class="lede">Reading agreement ${esc(short(id, 6, 6))} from ${where}…</p></div>`,
+    );
   }
   if (mock) patch($("#tb-clock"), clockView());
   flashChanges();
@@ -100,17 +150,34 @@ function render(): void {
 }
 
 /** One short pulse on a module whose access state just changed. */
+let pulse: string[] = [];
 function flashChanges(): void {
-  if (!snap) return;
-  for (const m of snap.modules) {
-    const now = snap.access[m]?.state;
-    if (prevAccess[m] && prevAccess[m] !== now) {
-      document.querySelectorAll<HTMLElement>(`[data-module="${m}"]`).forEach((el) => {
-        el.classList.remove("just-changed");
-        void el.offsetWidth;
-        el.classList.add("just-changed");
-      });
+  for (const m of pulse) {
+    document.querySelectorAll<HTMLElement>(`[data-module="${m}"]`).forEach((el) => {
+      el.classList.remove("just-changed");
+      void el.offsetWidth;
+      el.classList.add("just-changed");
+    });
+  }
+  pulse = [];
+}
+
+/** Compares a new snapshot with the last one: pulses, and the green banner when a module is paid back. */
+function noteChanges(s: Snapshot): void {
+  const prev = snap && snap.contractId === s.contractId ? snap : null;
+  for (const m of s.modules) {
+    const now = s.access[m]?.state;
+    const before = prevAccess[m];
+    if (before && before !== now) {
+      pulse.push(m);
+      // Only a deposit counts as "paid" (an extended due date or a missed delivery deadline also lifts the restriction).
+      const paidNow = s.milestones.some((x, i) => x.terms.module === m && x.depositedAt !== 0 && prev?.milestones[i]?.depositedAt === 0);
+      if ((before === "ReadOnly" || before === "Grace") && now === "Active" && paidNow) {
+        paidBack[m] = Date.now() + PAID_BACK_MS;
+        setTimeout(render, PAID_BACK_MS + 50);
+      }
     }
+    if (now !== "Active") delete paidBack[m];
     prevAccess[m] = now;
   }
 }
@@ -119,8 +186,12 @@ function flashChanges(): void {
 function tick(): void {
   const now = chain.now();
   document.querySelectorAll<HTMLElement>(".cd").forEach((el) => {
-    const t = fmtLeft(Number(el.dataset.until) - now);
+    const left = Number(el.dataset.until) - now;
+    // At 0:00 the chain hasn't flipped yet (the next read will): say so instead of a frozen 0:00.
+    const zero = left <= 0 && el.dataset.zero;
+    const t = zero ? el.dataset.zero! : fmtLeft(left);
     if (el.textContent !== t) el.textContent = t;
+    el.parentElement?.classList.toggle("is-zero", !!zero);
   });
   document.querySelectorAll<HTMLElement>("[data-ago]").forEach((el) => {
     const s = Math.max(0, Math.round((Date.now() - Number(el.dataset.ago)) / 1000));
@@ -146,21 +217,36 @@ function clockView(): string {
 /* -------------------------------------------------------------- polling */
 
 let pollTimer: number | undefined;
+/** Reads may overlap (a poll and a read after a transaction): only the newest one started is applied. */
+let readSeq = 0;
+let appliedSeq = 0;
 
 async function refresh(): Promise<void> {
-  const id = chain.state.contractId;
+  const id = currentId();
   if (!id) {
     snap = null;
     render();
     return;
   }
+  const seq = ++readSeq;
+  if (!StrKey.isValidContract(id)) {
+    readError = BAD_ID;
+    render();
+    return;
+  }
   try {
-    const s = await chain.read(id);
-    if (chain.state.contractId !== id) return;
+    // A hung RPC can't freeze the page: the whole read gives up after 15 s and the poll goes on.
+    const s = await withTimeout(chain.read(id), "the agreement read", RPC_TIMEOUT_MS);
+    if (currentId() !== id || seq < appliedSeq) return;
+    appliedSeq = seq;
+    noteChanges(s);
     snap = s;
     readError = null;
   } catch (e) {
+    if (currentId() !== id || seq < appliedSeq) return;
     readError = humanError(e);
+    // Not an agreement: show the message instead of a stale view of something else.
+    if (e instanceof NotAgreementError) snap = null;
   }
   render();
 }
@@ -211,19 +297,20 @@ function describe(a: Action, s: Snapshot): { actor: string; label: string } {
     case "refund":
       return { actor: "Client", label: `Refund ${mod} deposit` };
     case "release":
-      return { actor: "Anyone", label: `Release ${mod}` };
+      return { actor: "Anyone", label: `Release ${mod} payment` };
     case "extend":
       return { actor: "Vendor", label: `Extend ${mod} due to ${fmtDate(a.newDue)}` };
     case "settle":
-      return { actor: "Vendor + client", label: `Settle ${mod}: ${fmtAmount(a.toVendor)} to vendor` };
+      return { actor: "Vendor + client", label: `Split ${mod} by agreement: ${fmtAmount(a.toVendor)} to vendor` };
     case "withdraw":
       return { actor: "Anyone", label: `Withdraw what the ${a.to} is owed` };
   }
 }
 
 async function send(action: Action): Promise<boolean> {
-  if (busy || !snap || !chain.state.contractId) return false;
-  const src = MOCK ? "vendor" : sourceRole(action, canSign);
+  const id = currentId();
+  if (busy || !snap || !id) return false;
+  const src = sourceRole(action, canSign);
   if (!src) {
     toast("This browser doesn't hold the key that signs this.", "bad");
     return false;
@@ -231,12 +318,12 @@ async function send(action: Action): Promise<boolean> {
   busy = "index" in action ? `${action.fn}:${action.index}` : action.fn === "withdraw" ? `withdraw-${action.to}` : action.fn;
   busyLabel = PHASE_LABEL.simulating;
   const d = describe(action, snap);
-  const entry: LogEntry = { id: ++logId, at: Date.now(), actor: d.actor, label: d.label, status: "pending", phase: PHASE_LABEL.simulating };
+  const entry: LogEntry = { id: newLogId(), at: Date.now(), actor: d.actor, label: d.label, status: "pending", phase: PHASE_LABEL.simulating };
   log.unshift(entry);
-  log.splice(30);
+  log.splice(LOG_MAX);
   render();
   try {
-    const r = await chain.invoke(chain.state.contractId, action, snap, (p) => {
+    const r = await chain.invoke(id, action, snap, (p) => {
       busyLabel = PHASE_LABEL[p];
       entry.phase = PHASE_LABEL[p];
       render();
@@ -245,7 +332,8 @@ async function send(action: Action): Promise<boolean> {
     entry.hash = r.hash;
     return true;
   } catch (e) {
-    entry.status = "failed";
+    entry.status = e instanceof UncertainTxError ? "unknown" : "failed";
+    if (e instanceof UncertainTxError) entry.hash = e.hash;
     entry.error = humanError(e);
     toast(entry.error, "bad");
     return false;
@@ -331,11 +419,15 @@ function deliverDialog(index: number): void {
     title: `Deliver ${m.terms.module}`,
     body: `<p class="muted">The contract records only the sha256 of what you deliver. The client approves that exact hash.</p>
       <label class="fld"><span>Release note</span><textarea name="note" rows="4">${esc(defaultNote)}</textarea></label>
-      <label class="fld"><span>Or pick a file (hashed in this browser, never uploaded)</span><input type="file" name="file"></label>
+      <div class="fld"><span>Or pick a file (hashed in this browser, never uploaded)</span>
+        <div class="file-pick"><input type="file" name="file" id="dlg-file" class="visually-hidden" tabindex="-1">
+        <button type="button" class="btn small" id="dlg-file-btn">Choose file</button><span class="muted" id="dlg-file-name">No file chosen</span></div></div>
       <div class="hash-out"><span class="muted">sha256</span><code id="dlg-hash">…</code></div>`,
     submit: m.deliverable ? "Record the fix" : "Record delivery",
     onInput: async (f) => {
       const file = (f.elements.namedItem("file") as HTMLInputElement).files?.[0];
+      const nameEl = document.getElementById("dlg-file-name");
+      if (nameEl) nameEl.textContent = file ? file.name : "No file chosen";
       fileHash = file ? await sha256Hex(await file.arrayBuffer()) : null;
       const h = fileHash ?? (await sha256Hex(val(f, "note")));
       const out = document.getElementById("dlg-hash");
@@ -346,13 +438,15 @@ function deliverDialog(index: number): void {
       void send({ fn: "deliver", index, hash });
     },
   });
+  // A real button instead of the native file input, whose label follows the browser's language.
+  $("#dlg-file-btn").addEventListener("click", () => $<HTMLInputElement>("#dlg-file").click());
 }
 
 function approveDialog(index: number): void {
   const m = snap!.milestones[index];
   dialog({
     title: `Approve ${m.terms.module} delivery`,
-    body: `<p class="muted">Approving pays ${fmtAmount(m.terms.amount)} ${ASSET_CODE} to Northwind Studio now. Name the delivery you reviewed by its hash.</p>
+    body: `<p class="muted">Approving pays ${fmtAmount(m.terms.amount)} ${ASSET_CODE} to the vendor now. Name the delivery you reviewed by its hash.</p>
       <label class="fld"><span>Delivery hash</span><input name="hash" class="mono" spellcheck="false" value="${m.deliverable ?? ""}"></label>
       <p class="match" id="dlg-match"></p>`,
     submit: "Approve and pay",
@@ -404,14 +498,14 @@ function settleDialog(index: number): void {
   const both = canSign("vendor") && canSign("client");
   const total = Number(fmtAmount(m.terms.amount).replace(/,/g, ""));
   dialog({
-    title: `Settle ${m.terms.module}`,
+    title: `Split ${m.terms.module} by agreement`,
     body: `<p class="muted">Both sides sign one split of the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit and the milestone closes. ${
       both ? (MOCK ? "" : "Both demo keys are in this browser, so it signs as both.") : "<b>Needs the client's key too, which isn't in this browser.</b>"
     }</p>
-      <label class="fld"><span>To Northwind Studio (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
+      <label class="fld"><span>To the vendor (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
       <input type="range" name="r" min="0" max="${total}" step="1" value="${total / 2}" aria-label="Vendor share">
       <p class="split" id="dlg-split"></p>`,
-    submit: "Sign and settle",
+    submit: "Both sign and split",
     onInput: (f) => {
       const vEl = f.elements.namedItem("v") as HTMLInputElement;
       const rEl = f.elements.namedItem("r") as HTMLInputElement;
@@ -421,7 +515,7 @@ function settleDialog(index: number): void {
       document.getElementById("dlg-split")!.innerHTML = `Vendor <b>${v}</b>, client gets back <b>${+(total - v).toFixed(7)}</b>`;
     },
     onSubmit: (f) => {
-      if (!both) return "Settle needs both signatures.";
+      if (!both) return "A split by agreement needs both signatures.";
       const toVendor = parseAmount(val(f, "v") || "0");
       void send({ fn: "settle", index, toVendor });
     },
@@ -431,22 +525,33 @@ function settleDialog(index: number): void {
 function openDialog(): void {
   dialog({
     title: "Open an existing agreement",
-    body: `<label class="fld"><span>Agreement contract ID on ${MOCK ? "the mock chain" : "testnet"}</span><input name="id" class="mono" spellcheck="false" placeholder="C…" value="${esc(chain.state.contractId ?? "")}"></label>
-      <p class="muted">Without its keys in this browser, the agreement opens view only. Release still works from any local key.</p>`,
+    body: `<label class="fld"><span>Agreement contract ID on ${MOCK ? "the mock chain" : "testnet"}</span><input name="id" class="mono" spellcheck="false" placeholder="C…" value="${esc(openedId ?? "")}"></label>
+      <p class="muted">Without its keys in this browser, the agreement opens view only. Release still works from any local key. Your own agreement and keys stay as they are.</p>`,
     submit: "Open",
     onSubmit: (f) => {
       const id = val(f, "id").trim().toUpperCase();
-      if (!/^C[A-Z2-7]{55}$/.test(id)) return "A contract ID starts with C and has 56 characters.";
-      chain.state.contractId = id;
-      chain.save();
-      snap = null;
-      prevAccess = {};
-      readError = null;
-      setupError = null;
-      render();
-      void refresh();
+      if (/^G[A-Z2-7]{55}$/.test(id)) return "That's an account (G…). An agreement's contract ID starts with C.";
+      if (!StrKey.isValidContract(id)) return BAD_ID;
+      openAgreement(id);
     },
   });
+}
+
+/** Shows another agreement, in memory only; `null` goes back to this browser's own. */
+function openAgreement(id: string | null): void {
+  openedId = id && id !== chain.state.contractId ? id : null;
+  const url = new URL(location.href);
+  if (openedId) url.searchParams.set("id", openedId);
+  else url.searchParams.delete("id");
+  url.searchParams.delete("preset");
+  history.replaceState(null, "", url);
+  snap = null;
+  prevAccess = {};
+  paidBack = {};
+  readError = null;
+  setupError = null;
+  render();
+  void refresh();
 }
 
 function keysDialog(): void {
@@ -464,7 +569,9 @@ function keysDialog(): void {
     title: "Demo keys (testnet only)",
     body: `<p class="muted">${
       MOCK ? "Mock addresses: nothing exists on any network." : "Stored in this browser's localStorage. Testnet only: never send real funds to them."
-    }</p>${rows || "<p>No keys yet.</p>"}${s.token ? `<div class="keyrow"><b>token</b><code>${s.token}</code></div>` : ""}`,
+    }</p>${rows || "<p>No keys yet.</p>"}${s.token ? `<div class="keyrow"><b>token</b><code>${s.token}</code></div>` : ""}${
+      s.contractId ? `<div class="keyrow"><b>agreement</b><code>${s.contractId}</code></div>` : ""
+    }${openedId ? `<p class="muted">Showing ${esc(short(openedId, 6, 6))}, opened by ID: these keys belong to your own agreement above.</p>` : ""}`,
     submit: "Done",
     onSubmit: () => {},
   });
@@ -486,16 +593,27 @@ function resetDialog(): void {
 }
 
 function confirmNewAgreement(): void {
-  if (!snap) {
+  const s = chain.state;
+  const hasKeys = !MOCK && !!(s.keys.vendor || s.keys.client || s.keys.issuer);
+  // A setup that stopped part-way resumes with the same keys: nothing is lost, no need to ask.
+  const resume = hasKeys && !s.contractId;
+  if (resume || (!hasKeys && !s.contractId && !openedId)) {
     void runSetup();
     return;
   }
+  const opened = openedId ? `The agreement you opened by ID stays on ${MOCK ? "the mock chain" : "testnet"}; this tab stops showing it. ` : "";
   dialog({
     title: "Start a new demo agreement?",
-    body: `<p>${
+    body: `<p>${opened}${
       MOCK
-        ? "The current mock agreement is replaced."
-        : "This browser creates fresh keys and forgets the keys of the current agreement. The current agreement stays on testnet; save its keys first (Keys) if you still need them."
+        ? s.contractId
+          ? "Your current mock agreement is replaced."
+          : ""
+        : hasKeys
+          ? `This browser creates fresh keys and forgets the keys of your current agreement${
+              s.contractId ? ` (${esc(short(s.contractId, 6, 6))})` : ""
+            }. That agreement stays on testnet; save its keys first (Keys) if you still need them.`
+          : "This browser creates fresh testnet keys for a new agreement."
     }</p>`,
     submit: "New demo agreement",
     onSubmit: () => {
@@ -513,11 +631,18 @@ async function runSetup(): Promise<void> {
     s.addresses = {};
     s.setup = undefined;
   }
+  openedId = null;
+  if (new URL(location.href).searchParams.has("id")) {
+    const url = new URL(location.href);
+    url.searchParams.delete("id");
+    history.replaceState(null, "", url);
+  }
   settingUp = true;
   setupError = null;
   snap = null;
   prevAccess = {};
   setupSteps = [];
+  paidBack = {};
   s.contractId = undefined;
   erp = resetErp();
   render();
@@ -554,6 +679,9 @@ function onAct(act: string, index: number): void {
       return;
     case "reset":
       resetDialog();
+      return;
+    case "mine":
+      openAgreement(null);
       return;
   }
   if (!snap) return;
@@ -594,8 +722,9 @@ function onAct(act: string, index: number): void {
   }
 }
 
+/** The SDK's `canWrite` answer, re-checked before every edit. */
 function inventoryLocked(): boolean {
-  return snap?.access.inventory?.state === "ReadOnly";
+  return !!snap && !writable(snap.access.inventory);
 }
 
 function itemDialog(index: number | null): void {
@@ -646,7 +775,7 @@ function saleDialog(): void {
     </div>`,
     submit: "Record sale",
     onSubmit: (f) => {
-      if (snap?.access.reports?.state === "ReadOnly") return "Reports became read-only. Nothing was recorded.";
+      if (snap && !writable(snap.access.reports)) return "Reports became read-only. Nothing was recorded.";
       const it = erp.items.find((i) => i.sku === val(f, "sku"))!;
       const qty = Math.max(1, Math.floor(Number(val(f, "qty")) || 1));
       erp.sales.push({ date: new Date().toISOString().slice(0, 10), sku: it.sku, qty, total: qty * it.price });
@@ -709,4 +838,7 @@ render();
 void refresh().then(schedulePoll);
 
 // For scripted walkthroughs and screenshots (mock mode only).
-if (mock) Object.assign(window, { __ptr: { chain: mock, refresh, send, snap: () => snap } });
+if (mock)
+  Object.assign(window, {
+    __ptr: { chain: mock, refresh, send, snap: () => snap, open: openAgreement, seedCongress: () => mock.seedCongress() },
+  });

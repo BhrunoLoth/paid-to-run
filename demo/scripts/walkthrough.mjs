@@ -1,4 +1,5 @@
-// Clicks through the whole flow in mock mode and saves screenshots.
+// Clicks through the whole flow in mock mode and saves screenshots, then checks the
+// testnet path's failure modes without a network (hung RPC, ?id, not an agreement).
 //   npm run build && npx vite preview --port 4173 &
 //   NODE_PATH=$(npm root -g) node scripts/walkthrough.mjs [url] [outdir]
 // Needs Playwright with Chromium (not a dependency of the demo).
@@ -11,15 +12,17 @@ const base = process.argv[2] ?? "http://localhost:4173/";
 const out = process.argv[3] ?? "shots";
 mkdirSync(out, { recursive: true });
 
+const expect = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exitCode = 1; } else console.log("ok:", msg); };
+
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 
-const shot = async (name) => {
+const shot = async (name, settle = 1500) => {
   await page.evaluate(() => document.querySelectorAll(".pane").forEach((p) => (p.scrollTop = 0)));
-  await page.waitForTimeout(1500); // let the state-change pulse and toasts settle
+  await page.waitForTimeout(settle); // let the state-change pulse and toasts settle
   await page.screenshot({ path: `${out}/${name}.png` });
   console.log("shot", name);
 };
@@ -29,7 +32,12 @@ const click = async (sel) => {
 };
 const clock = (s) => page.evaluate((s) => { window.__ptr.chain.advance(s); return window.__ptr.refresh(); }, s);
 const accessOf = (m) => page.evaluate((m) => window.__ptr.snap()?.access[m]?.state, m);
-const expect = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exitCode = 1; } else console.log("ok:", msg); };
+const firstLog = () => page.locator("#log-list li").first().innerText();
+const newAgreement = async () => {
+  await click('.tb-right [data-act="setup"]');
+  if (await page.locator("dialog[open]").count()) await click('dialog [type="submit"]');
+  await page.waitForFunction(() => window.__ptr.snap() && !window.__ptr.snap().accepted && !document.querySelector("#overlay:not([hidden])"), null, { timeout: 15000 });
+};
 
 await page.goto(`${base}?mock=1`);
 await page.evaluate(() => localStorage.clear());
@@ -39,48 +47,68 @@ await shot("01-setup");
 await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
 await page.waitForSelector('.mod[data-module="inventory"]');
+expect(await page.locator(".explainer").isVisible(), "the one-line explainer is visible under the header");
+expect((await page.locator(".explainer").innerText()).includes("Active → Grace → Read-only"), "explainer names the three states");
 await shot("02-proposed");
 
 await click('[data-act="accept"]');
 await idle();
 expect((await page.evaluate(() => window.__ptr.snap().accepted)) === true, "client accepted");
+expect(await page.locator(".bill-acts .signs-as", { hasText: "signs as Client" }).first().isVisible(), "client actions say 'signs as Client'");
 await shot("03-accepted");
 
 // Reports: deposit, deliver, approve → Perpetual
 await click('[data-act="deposit"][data-index="1"]');
 await idle();
+expect(await page.locator('.ms[data-ms="1"] .signs-as', { hasText: "signs as Vendor" }).isVisible(), "vendor actions say 'signs as Vendor'");
 await click('[data-act="deliver"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
-await shot("04-deliver-dialog");
+expect(await page.locator("#dlg-file-btn", { hasText: "Choose file" }).isVisible(), "file picker is a 'Choose file' button");
+expect(((await page.locator('dialog input[type="file"]').boundingBox())?.width ?? 0) <= 1, "native file input is hidden");
+await shot("04-deliver-dialog", 300);
 await click('dialog [type="submit"]');
 await idle();
+expect(await page.locator('[data-act="release"][data-index="1"]', { hasText: "Release payment (after review)" }).isVisible(), "release button says 'Release payment (after review)'");
+expect(await page.locator('[data-act="settle"][data-index="1"]', { hasText: "Split by agreement (both sign)" }).isVisible(), "settle button says 'Split by agreement (both sign)'");
+expect(await page.locator('.ms[data-ms="1"] .help').isVisible(), "helper text is visible, not only a tooltip");
+expect(/client approves this delivery/.test(await page.locator('.ms[data-ms="1"] .next').innerText()), "vendor card shows the next step");
 // Release before the review window ends: the contract refuses (TooEarly).
 await click('[data-act="release"][data-index="1"]');
 await idle();
-const log = await page.locator("#log-list li").first().innerText();
-expect(/Review window still open/.test(log), "release too early shows a human error");
+expect(/Review window still open/.test(await firstLog()), "release too early shows a human error");
 await shot("05-too-early");
 await click('[data-act="approve"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
 await idle();
 expect((await accessOf("reports")) === "Perpetual", "reports is Perpetual after approval");
+expect((await page.evaluate(() => window.__ptr.snap().access.reports.source)) === "chain", "access is read through the SDK (source: chain)");
 
 // Inventory left unpaid: Active → Grace → ReadOnly on a fast clock
 expect((await accessOf("inventory")) === "Active", "inventory Active before due");
+await shot("06-perpetual");
 await clock(200);
 expect((await accessOf("inventory")) === "Grace", "inventory Grace after due");
-await shot("06-grace");
+await shot("07-grace");
 await clock(200);
 expect((await accessOf("inventory")) === "ReadOnly", "inventory ReadOnly after grace");
-expect(await page.locator('[data-erp="add-item"]').isDisabled(), "add item disabled when read-only");
+const add = page.locator('[data-erp="add-item"]');
+expect(await add.isDisabled(), "add item disabled when read-only");
+expect((await add.getAttribute("title")) === "Locked until paid" && (await add.getAttribute("aria-label")) === "Locked until paid", "disabled Add item says 'Locked until paid'");
 expect(!(await page.locator('[data-erp="export-inventory"]').isDisabled()), "export still enabled when read-only");
-await shot("07-readonly");
+await shot("08-readonly");
 
-// Pay: deposit restores access, deliver, then dispute
+// Pay: deposit restores access with a green banner for 6 s
 await click('[data-act="deposit"][data-index="0"]');
 await idle();
 expect((await accessOf("inventory")) === "Active", "deposit restores inventory to Active");
+await page.waitForSelector("#mod-inventory .b-paid", { timeout: 3000 });
+expect((await page.locator("#mod-inventory .b-paid").innerText()).includes("Paid: editing is back, nothing was lost."), "green 'Paid: editing is back' banner");
+await shot("09-paid-back", 600);
+await page.waitForTimeout(6200);
+expect((await page.locator("#mod-inventory .b-paid").count()) === 0, "the green banner goes away after 6 s");
+
+// Deliver, dispute, and nobody settles: after 30 days the half split leaves the module read-only
 await click('[data-act="deliver"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
@@ -89,23 +117,81 @@ await click('[data-act="dispute"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
 await idle();
-await shot("08-disputed");
+await shot("10-disputed");
 await click('[data-act="settle"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
-await shot("09-settle-dialog");
+await shot("11-split-dialog", 300);
 await page.keyboard.press("Escape");
-// 30 days without a deal: anyone splits it half-and-half
 await clock(31 * 86400);
 await click('[data-act="release"][data-index="0"]');
 await idle();
-const ms0 = await page.evaluate(() => { const m = window.__ptr.snap().milestones[0]; return { released: m.released, paid: String(m.paid) }; });
-expect(ms0.released && ms0.paid === "1500000000", "dispute splits half-and-half after 30 days");
-expect((await accessOf("inventory")) === "Active", "split inventory is Active, not Perpetual");
-await shot("10-final");
+const ms0 = await page.evaluate(() => { const m = window.__ptr.snap().milestones[0]; return { released: m.released, paid: String(m.paid), forced: m.splitByTimeout }; });
+expect(ms0.released && ms0.paid === "1500000000" && ms0.forced, "dispute splits half-and-half after 30 days (split_by_timeout)");
+expect((await accessOf("inventory")) === "ReadOnly", "forced split leaves inventory read-only (half paid isn't paid)");
+expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "Split in half after 30 days (module read-only)", "vendor sees 'Split in half after 30 days (module read-only)'");
+expect(/split in half after a dispute/.test(await page.locator("#mod-inventory .b-ro").innerText()), "client banner explains the forced split");
+expect((await add.getAttribute("title")) === "Locked: the payment was split in half", "Add item explains the forced-split lock");
+await shot("12-forced-split-readonly");
 
-// Narrow screen
-await page.setViewportSize({ width: 420, height: 900 });
-await shot("11-mobile");
+// Narrow screen: billing right under the module chips, SKU and Metal hidden
+await page.setViewportSize({ width: 375, height: 812 });
+await page.waitForTimeout(300);
+const yBill = (await page.locator("#billing").boundingBox()).y;
+const yInv = (await page.locator("#mod-inventory").boundingBox()).y;
+expect(yBill < yInv, "mobile: the billing card comes before the modules");
+expect(!(await page.locator("#mod-inventory th.c-sku").isVisible()) && !(await page.locator("#mod-inventory th.c-metal").isVisible()), "mobile: SKU and Metal columns hidden");
+await page.screenshot({ path: `${out}/13-mobile.png`, fullPage: true });
+console.log("shot 13-mobile");
+await page.setViewportSize({ width: 1440, height: 900 });
+
+// Errors from the token and from the new contract rules
+await newAgreement();
+await clock(400); // past the inventory due date and its grace, before accepting
+expect(await page.locator(".accept .bad", { hasText: "These terms expired" }).isVisible(), "expired terms are flagged before accepting");
+await click('[data-act="accept"]');
+await idle();
+expect(/These terms expired/.test(await firstLog()), "accept after due + grace fails with TermsExpired");
+await newAgreement();
+await click('[data-act="accept"]');
+await idle();
+await page.evaluate(() => {
+  const s = window.__ptr.snap();
+  window.__ptr.chain.agreements.get(s.contractId).balances.set(s.parties.client, 0n);
+});
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+expect(/Not enough PTRUSD in this account/.test(await firstLog()), "deposit without balance: 'Not enough PTRUSD in this account'");
+
+// A congress-like agreement (stream, support) opened by ID: generic module cards, view only
+await page.evaluate(() => window.__ptr.open(window.__ptr.seedCongress()));
+await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("stream"), null, { timeout: 5000 });
+expect((await page.locator(".mod.generic").count()) === 2 && (await page.locator("#mod-inventory").count()) === 0, "unknown modules get generic cards, no shop tables");
+expect((await accessOf("stream")) === "Perpetual" && (await accessOf("support")) === "ReadOnly", "congress case: stream Perpetual, support ReadOnly");
+expect(await page.locator('[data-act="mine"]').isVisible(), "an agreement opened by ID offers 'Back to my agreement'");
+expect(await page.locator('[data-act="approve"], [data-act="deposit"]').first().isDisabled({ timeout: 2000 }).catch(() => true), "opened by ID: client actions are view only");
+await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+await shot("14-congress-by-id", 300);
+await click('[data-act="mine"]');
+await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("inventory"), null, { timeout: 5000 });
+expect(true, "back to my own agreement");
+
+// The activity log merges what another tab wrote
+await page.evaluate(() => {
+  const k = "paid-to-run-demo:log:mock";
+  const other = JSON.parse(localStorage.getItem(k) ?? "[]");
+  other.unshift({ id: 1, at: Date.now() + 1000, actor: "Client", label: "From another tab", status: "confirmed", hash: "ab".repeat(32) });
+  localStorage.setItem(k, JSON.stringify(other));
+});
+await click('[data-act="deposit"][data-index="1"]'); // fails (no balance) but saves the log
+await idle();
+const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:log:mock")).map((e) => e.label));
+expect(stored.includes("From another tab") && stored.some((l) => /Deposit 400/.test(l)), "saving the log keeps another tab's entries");
+
+// The same case straight from a URL: ?mock=1&preset=congress
+await page.goto(`${base}?mock=1&preset=congress`);
+await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("support"), null, { timeout: 5000 });
+expect((await accessOf("support")) === "ReadOnly" && (await page.locator(".mod.generic").count()) === 2, "?mock=1&preset=congress opens the congress-like agreement");
+await shot("18-congress-preset");
 
 expect(errors.length === 0, `no page errors ${errors.join(" | ")}`);
 await browser.close();
@@ -113,18 +199,66 @@ await browser.close();
 // Testnet mode with no network (as in CI): setup and reads fail with a clear message, nothing hangs.
 if (process.env.OFFLINE_CHECK !== "0") {
   const b2 = await chromium.launch();
-  const p2 = await b2.newPage({ viewport: { width: 1440, height: 900 } });
+  const ctx = await b2.newContext({ viewport: { width: 1440, height: 900 } });
+  const p2 = await ctx.newPage();
   await p2.route(/stellar\.org|stellar\.expert/, (r) => r.abort("internetdisconnected"));
   await p2.goto(base);
   await p2.evaluate(() => localStorage.clear());
   await p2.goto(base);
   await p2.locator('.overlay [data-act="setup"]').click();
-  await p2.waitForSelector(".setup-err", { timeout: 20000 });
+  await p2.waitForSelector(".setup-err", { timeout: 30000 });
   const err = await p2.locator(".setup-err").innerText();
   expect(/Can't reach Stellar testnet/.test(err), `testnet setup offline fails clearly: "${err}"`);
   const keys = await p2.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet") ?? "{}"));
   expect(!!keys.keys?.vendor && !!keys.keys?.client && !!keys.keys?.issuer, "keys were created and kept for a retry");
-  await p2.screenshot({ path: `${out}/12-testnet-offline-setup.png` });
-  console.log("shot 12-testnet-offline-setup");
+  expect((await p2.locator('.overlay [data-act="setup"]').innerText()) === "Retry setup", "failed setup offers 'Retry setup'");
+  await p2.screenshot({ path: `${out}/15-testnet-offline-setup.png` });
+  console.log("shot 15-testnet-offline-setup");
+  await p2.close();
+
+  // ?id= never replaces the visitor's own agreement, and a hung RPC ends in a clear error.
+  const OWN = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
+  const OTHER = "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ";
+  const p3 = await ctx.newPage();
+  let rpcCalls = 0;
+  await p3.route(/stellar\.org|stellar\.expert/, () => { rpcCalls++; }); // never answers: a hung RPC
+  await p3.goto(base);
+  await p3.evaluate(({ own, keys }) => localStorage.setItem("paid-to-run-demo:testnet", JSON.stringify({ ...keys, contractId: own })), { own: OWN, keys });
+  const t0 = Date.now();
+  await p3.goto(`${base}?id=${OTHER}`);
+  expect((await p3.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet")).contractId)) === OWN, "?id= doesn't overwrite the visitor's own agreement");
+  await p3.waitForSelector(".setup-h2", { timeout: 40000 });
+  const waited = (Date.now() - t0) / 1000;
+  expect((await p3.locator(".setup-h2").innerText()) === "Couldn't read the agreement", `hung RPC: "Couldn't read the agreement" after ${waited.toFixed(0)} s`);
+  expect(/didn't answer/.test(await p3.locator(".setup-err").innerText()), "hung RPC: the error says the RPC didn't answer");
+  const callsAtError = rpcCalls;
+  await p3.waitForTimeout(6000);
+  expect(rpcCalls > callsAtError, "polling keeps trying after a hung read");
+  await p3.screenshot({ path: `${out}/16-testnet-hung-rpc.png` });
+  console.log("shot 16-testnet-hung-rpc");
+  await p3.locator('.overlay [data-act="setup"]').click();
+  await p3.waitForSelector("dialog[open]", { timeout: 3000 });
+  expect(/forgets the keys of your current agreement/.test(await p3.locator("dialog").innerText()), "New demo agreement on the error overlay asks before forgetting keys");
+  await p3.locator("dialog [data-close]").click();
+  expect((await p3.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet")).keys.vendor)) === keys.keys.vendor, "cancel keeps the keys");
+  await p3.locator('.tb-right [data-act="keys"]').click();
+  expect((await p3.locator("dialog").innerText()).includes(OWN), "the Keys dialog shows the full ID of the visitor's own agreement");
+  await p3.close();
+
+  // A contract that answers, but isn't an agreement: a plain message, not a raw HostError.
+  const p4 = await ctx.newPage();
+  await p4.route(/soroban-testnet\.stellar\.org/, async (r) => {
+    const body = JSON.parse(r.request().postData() ?? "{}");
+    const result = body.method === "simulateTransaction"
+      ? { error: "HostError: Error(WasmVm, MissingValue)\n\nEvent log (newest first):\n   0: [Diagnostic Event] topics:[error, Error(WasmVm, MissingValue)], data:\"trying to invoke non-existent contract function\"", latestLedger: 100 }
+      : { id: "x", sequence: 100, protocolVersion: "23", closeTime: String(Math.floor(Date.now() / 1000)) };
+    await r.fulfill({ contentType: "application/json", body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result }) });
+  });
+  await p4.route(/stellar\.expert|friendbot/, (r) => r.abort("internetdisconnected"));
+  await p4.goto(`${base}?id=${OTHER}`);
+  await p4.waitForSelector(".setup-err", { timeout: 20000 });
+  expect(/isn't a paid-to-run agreement/.test(await p4.locator(".setup-err").innerText()), "a contract that isn't an agreement says so");
+  await p4.screenshot({ path: `${out}/17-not-an-agreement.png` });
+  console.log("shot 17-not-an-agreement");
   await b2.close();
 }

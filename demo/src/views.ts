@@ -1,9 +1,10 @@
 /** HTML for each part of the page. Pure functions of the current view state. */
+import { writable } from "./access";
 import { ASSET_CODE } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
-import { milestoneStatus, reviewEnds, type Phase } from "./status";
+import { milestoneStatus, nextStep, reviewEnds, type Phase } from "./status";
 import type { AccessInfo, AccessState, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
@@ -16,7 +17,18 @@ export interface ViewState {
   canSign: (role: Role) => boolean;
   erp: ErpData;
   readError: string | null;
+  /** Module → time (ms) until which the green "paid, editing is back" banner shows. */
+  paidBack: Record<string, number>;
+  /** The open agreement was opened by ID (kept in memory, not this browser's own). */
+  foreign: boolean;
+  /** This browser has its own agreement to go back to. */
+  hasOwn: boolean;
 }
+
+/** The fictional shop's own modules; any other module gets a generic card. */
+const SHOP_MODULES = ["inventory", "reports"];
+export const isShop = (s: Snapshot) => s.modules.every((m) => SHOP_MODULES.includes(m));
+const cap = (m: string) => m[0].toUpperCase() + m.slice(1);
 
 /* ------------------------------------------------------------- helpers */
 
@@ -29,7 +41,8 @@ export const icon = {
   download: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3L8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
-const cd = (until: number) => `<span class="cd" data-until="${until}"></span>`;
+/** A live countdown; `zero` replaces it (and a `.cd-pre` sibling) once it hits 0:00 before the chain flips. */
+const cd = (until: number, zero?: string) => `<span class="cd" data-until="${until}"${zero ? ` data-zero="${esc(zero)}"` : ""}></span>`;
 const tok = (v: bigint) => `${fmtAmount(v)} <span class="unit">${ASSET_CODE}</span>`;
 
 function link(chain: Chain, kind: "tx" | "contract", id: string, text: string): string {
@@ -39,10 +52,17 @@ function link(chain: Chain, kind: "tx" | "contract", id: string, text: string): 
     : `<span class="ext mock" title="Mock chain: not on stellar.expert">${esc(text)}</span>`;
 }
 
-function btn(v: ViewState, act: string, label: string, opts: { index?: number; role?: Role | "any"; kind?: string; title?: string } = {}): string {
+function btn(v: ViewState, act: string, label: string, opts: { index?: number; role?: Role | "any" | "both"; kind?: string; title?: string } = {}): string {
   const key = opts.index === undefined ? act : `${act}:${opts.index}`;
   const role = opts.role;
-  const signable = role === "any" ? (["vendor", "client", "issuer"] as Role[]).some(v.canSign) : role ? v.canSign(role) : true;
+  const signable =
+    role === "any"
+      ? (["vendor", "client", "issuer"] as Role[]).some(v.canSign)
+      : role === "both"
+        ? v.canSign("vendor") && v.canSign("client")
+        : role
+          ? v.canSign(role)
+          : true;
   const isBusy = v.busy === key;
   const disabled = !!v.busy || !signable;
   const title = !signable ? "This browser doesn't hold the key that signs this" : opts.title ?? "";
@@ -63,7 +83,11 @@ export function accessChip(a: AccessInfo | undefined, withUntil = true): string 
   const s = a.state;
   const until = withUntil && a.until && s === "Grace" ? ` <span class="chip-sub">${cd(a.until)} left</span>` : "";
   const ico = s === "ReadOnly" ? icon.lock : s === "Perpetual" ? icon.infinity : s === "Grace" ? icon.warn : `<i class="dot"></i>`;
-  return `<span class="chip st-${s}">${ico}${STATE_WORD[s]}${until}</span>`;
+  const offline = a.source === "offline";
+  const title = offline
+    ? `The chain didn't answer: the SDK's offline rule kept the last answer${a.checkedAt ? ` (from ${new Date(a.checkedAt).toLocaleTimeString("en-US", { hour12: false })})` : ""}.`
+    : "Read with the paid-to-run SDK: PaidToRun.access()";
+  return `<span class="chip st-${s} ${offline ? "is-offline" : ""}" title="${esc(title)}">${ico}${STATE_WORD[s]}${until}${offline ? ` <span class="chip-sub">offline</span>` : ""}</span>`;
 }
 
 /* -------------------------------------------------------------- top bar */
@@ -72,8 +96,13 @@ export function topbarInfo(v: ViewState): string {
   const s = v.snap;
   if (!s) return `<span class="muted">No agreement open</span>`;
   const err = v.readError ? `<span class="read-err" title="${esc(v.readError)}">Read failed, retrying</span>` : "";
+  const foreign = v.foreign
+    ? `<span class="tb-item tag-view" title="Opened by ID: kept in this tab only, your own agreement and keys are untouched">Opened by ID</span>${
+        v.hasOwn ? `<button class="btn small ghost" data-act="mine">Back to my agreement</button>` : ""
+      }`
+    : "";
   return `
-    <span class="tb-item">Agreement ${link(v.chain, "contract", s.contractId, short(s.contractId, 4, 4))}</span>
+    <span class="tb-item">Agreement ${link(v.chain, "contract", s.contractId, short(s.contractId, 4, 4))}</span>${foreign}
     <span class="tb-item live ${v.readError ? "is-stale" : ""}"><i class="pulse"></i><span>Last read: ledger <b class="num">#${s.ledger.toLocaleString("en-US")}</b>, <span data-ago="${s.readAt}"></span></span></span>
     ${err}`;
 }
@@ -147,14 +176,23 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
   ].join("");
 
   const open = !st.closed;
+  // The button that moves the milestone forward now is the primary one.
+  const releaseReady = deposited && delivered && (m.disputedAt ? v.now >= m.disputedAt + 30 * 86_400 : v.now >= reviewEnds(m));
   const actions = open
     ? [
-        s.accepted ? btn(v, "deliver", delivered ? "Deliver a fix" : "Deliver", { index: i, role: "vendor", kind: "primary" }) : "",
+        s.accepted ? btn(v, "deliver", delivered ? "Deliver a fix" : "Deliver", { index: i, role: "vendor", kind: releaseReady || (delivered && !m.disputedAt) ? "" : "primary" }) : "",
         !deposited ? btn(v, "extend", "Extend due", { index: i, role: "vendor" }) : "",
-        deposited ? btn(v, "settle", "Settle", { index: i, role: "vendor", title: "Needs both signatures" }) : "",
-        delivered ? btn(v, "release", "Release", { index: i, role: "any", title: "Anyone can send this once the review window ends" }) : "",
+        delivered ? btn(v, "release", "Release payment (after review)", { index: i, role: "any", kind: releaseReady ? "primary" : "", title: "Anyone can send this once the review window ends" }) : "",
+        deposited ? btn(v, "settle", "Split by agreement (both sign)", { index: i, role: "both", title: "Vendor and client both sign one split" }) : "",
       ].join("")
     : "";
+  const help = open
+    ? [
+        delivered ? "<b>Release payment</b>: anyone can send it once the review window ends without a dispute, or 30 days after one (then it splits in half)." : "",
+        deposited ? "<b>Split by agreement</b>: vendor and client both sign how the deposit is divided, and the milestone closes." : "",
+      ].filter(Boolean)
+    : [];
+  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`);
 
   return `
   <article class="ms tone-${st.tone}" data-ms="${i}">
@@ -170,8 +208,10 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
       ${st.until ? `<span class="muted">${st.untilLabel} ${cd(st.until)}</span>` : ""}
     </div>
     ${stepper(m, st.phase, st.closed)}
+    ${next ? `<p class="next">${esc(next)}</p>` : ""}
     <dl class="fields">${fields}</dl>
-    ${actions ? `<div class="actions">${actions}</div>` : ""}
+    ${actions ? `<div class="actions">${actions}<span class="signs-as">signs as Vendor</span></div>` : ""}
+    ${help.length ? `<p class="help">${help.join(" ")}</p>` : ""}
   </article>`;
 }
 
@@ -180,7 +220,7 @@ export function vendorPane(v: ViewState): string {
   const who = s ? keyLine(v, "vendor", s.parties.vendor) : "";
   const head = `
     <header class="pane-head">
-      <div class="brand-v"><span class="mark-v" aria-hidden="true"></span><div><h2>Northwind Studio</h2><p>Vendor console</p></div></div>
+      <div class="brand-v"><span class="mark-v" aria-hidden="true"></span><div><h2>${!s || isShop(s) ? "Northwind Studio" : "Vendor"}</h2><p>Vendor console</p></div></div>
       ${who}
     </header>`;
   if (!s) return head + `<div class="pane-empty">The vendor's view of the agreement appears here.</div>`;
@@ -216,38 +256,57 @@ function keyLine(v: ViewState, role: Role, address: string): string {
 
 /* --------------------------------------------------------- client pane */
 
-function banner(module: string, a: AccessInfo | undefined, accepted: boolean): string {
+/** The module's milestone that was split by the 30-day timeout, if that's what restricts it. */
+function forcedSplit(s: Snapshot, module: string): boolean {
+  return s.milestones.some((m) => m.terms.module === module && m.splitByTimeout);
+}
+
+function banner(v: ViewState, module: string, a: AccessInfo | undefined): string {
+  const s = v.snap!;
   if (!a) return "";
-  const name = module[0].toUpperCase() + module.slice(1);
+  const name = cap(module);
+  if ((v.paidBack[module] ?? 0) > Date.now() && a.state === "Active")
+    return `<div class="banner b-paid" role="status">${icon.check}<p><b>Paid:</b> editing is back, nothing was lost.</p></div>`;
   switch (a.state) {
     case "Grace":
-      return `<div class="banner b-grace" role="status">${icon.warn}<p><b>Payment overdue.</b> ${name} keeps working for ${cd(a.until)}, then it becomes read-only. Your data stays.</p></div>`;
+      return `<div class="banner b-grace" role="status">${icon.warn}<p><b>Payment overdue.</b> <span class="cd-pre">${name} keeps working for </span>${cd(
+        a.until,
+        "Grace is over, confirming on-chain…",
+      )}<span class="cd-pre">, then it becomes read-only.</span> Your data stays.</p></div>`;
     case "ReadOnly":
+      if (forcedSplit(s, module))
+        return `<div class="banner b-ro" role="status">${icon.lock}<p><b>Read-only.</b> The payment was split in half after a dispute nobody settled, and half paid isn't paid. Viewing and export still work and nothing is deleted.</p></div>`;
       return `<div class="banner b-ro" role="status">${icon.lock}<p><b>Read-only.</b> This module's milestone is unpaid. Viewing and export still work and nothing is deleted. Editing returns as soon as it's paid.</p></div>`;
     case "Perpetual":
       return "";
     case "Active":
-      if (!accepted) return `<div class="banner b-info"><p>Agreement not accepted yet, so nothing can be restricted.</p></div>`;
-      return a.until ? `<div class="note-due">Payment due in ${cd(a.until)}</div>` : "";
+      if (!s.accepted) return `<div class="banner b-info"><p>Agreement not accepted yet, so nothing can be restricted.</p></div>`;
+      return a.until ? `<div class="note-due"><span class="cd-pre">Payment due in </span>${cd(a.until, "Due now, confirming on-chain…")}</div>` : "";
   }
 }
 
 function moduleHead(title: string, module: string, a: AccessInfo | undefined): string {
   return `<header class="mod-head">
-    <h3>${title}</h3>
-    <span class="mod-key">module <code>${module}</code></span>
+    <h3>${esc(title)}</h3>
+    <span class="mod-key">module <code>${esc(module)}</code></span>
     ${a?.state === "Perpetual" ? `<span class="chip st-Perpetual" title="Paid in full: this module can never be restricted">${icon.infinity}Yours for good</span>` : accessChip(a)}
   </header>`;
 }
 
-function inventoryModule(v: ViewState, a: AccessInfo | undefined, accepted: boolean): string {
-  const ro = a?.state === "ReadOnly";
+/** Title and aria label of an editing control that the agreement turned off. */
+function lockedAttrs(v: ViewState, module: string): string {
+  const why = forcedSplit(v.snap!, module) ? "Locked: the payment was split in half" : "Locked until paid";
+  return `disabled title="${why}" aria-label="${why}"`;
+}
+
+function inventoryModule(v: ViewState, a: AccessInfo | undefined): string {
+  const ro = !writable(a);
   const rows = v.erp.items
     .map(
       (it, i) => `<tr>
-      <td><code>${esc(it.sku)}</code></td>
+      <td class="c-sku"><code>${esc(it.sku)}</code></td>
       <td>${esc(it.name)}</td>
-      <td class="muted">${esc(it.metal)}</td>
+      <td class="muted c-metal">${esc(it.metal)}</td>
       <td class="r num ${it.stock <= 2 ? "low" : ""}">${it.stock}</td>
       <td class="r num">${usd(it.price)}</td>
       <td class="r">${ro ? `<span class="lock-cell" title="Read-only">${icon.lock}</span>` : `<button class="link-btn" data-erp="edit-item" data-index="${i}">Edit</button>`}</td>
@@ -256,27 +315,27 @@ function inventoryModule(v: ViewState, a: AccessInfo | undefined, accepted: bool
     .join("");
   return `<section class="mod st-${a?.state ?? "Active"} ${ro ? "is-ro" : ""}" data-module="inventory" id="mod-inventory">
     ${moduleHead("Inventory", "inventory", a)}
-    ${banner("inventory", a, accepted)}
+    ${banner(v, "inventory", a)}
     <div class="mod-tools">
-      <button class="btn small" data-erp="add-item" ${ro ? "disabled" : ""}>Add item</button>
+      <button class="btn small" data-erp="add-item" ${ro ? lockedAttrs(v, "inventory") : ""}>Add item</button>
       <button class="btn small ghost" data-erp="export-inventory">${icon.download}Export CSV</button>
     </div>
     <div class="table-wrap"><table class="grid">
-      <thead><tr><th>SKU</th><th>Item</th><th>Metal</th><th class="r">Stock</th><th class="r">Price</th><th></th></tr></thead>
+      <thead><tr><th class="c-sku">SKU</th><th>Item</th><th class="c-metal">Metal</th><th class="r">Stock</th><th class="r">Price</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
   </section>`;
 }
 
-function reportsModule(v: ViewState, a: AccessInfo | undefined, accepted: boolean): string {
-  const ro = a?.state === "ReadOnly";
+function reportsModule(v: ViewState, a: AccessInfo | undefined): string {
+  const ro = !writable(a);
   const s = summarize(v.erp);
   const max = Math.max(1, ...s.byCategory.map((c) => c.total));
   return `<section class="mod st-${a?.state ?? "Active"} ${ro ? "is-ro" : ""}" data-module="reports" id="mod-reports">
     ${moduleHead("Sales report", "reports", a)}
-    ${banner("reports", a, accepted)}
+    ${banner(v, "reports", a)}
     <div class="mod-tools">
-      <button class="btn small" data-erp="record-sale" ${ro ? "disabled" : ""}>Record sale</button>
+      <button class="btn small" data-erp="record-sale" ${ro ? lockedAttrs(v, "reports") : ""}>Record sale</button>
       <button class="btn small ghost" data-erp="export-sales">${icon.download}Export CSV</button>
     </div>
     <div class="report">
@@ -294,9 +353,29 @@ function reportsModule(v: ViewState, a: AccessInfo | undefined, accepted: boolea
   </section>`;
 }
 
+/** Any module the demo shop doesn't know (e.g. the congress case: stream, support). */
+function genericModule(v: ViewState, module: string, a: AccessInfo | undefined): string {
+  const s = v.snap!;
+  const ms = s.milestones.filter((m) => m.terms.module === module);
+  const amount = ms.reduce((t, m) => t + m.terms.amount, 0n);
+  const can = writable(a);
+  return `<section class="mod generic st-${a?.state ?? "Active"} ${can ? "" : "is-ro"}" data-module="${esc(module)}" id="mod-${esc(module)}">
+    ${moduleHead(cap(module), module, a)}
+    ${banner(v, module, a)}
+    <dl class="gen">
+      <div><dt>Your software may edit</dt><dd class="${can ? "ok" : "bad"}">${can ? `${icon.check}Yes` : `${icon.lock}No, view and export only`}</dd></div>
+      <div><dt>Paid by</dt><dd>${ms.length} milestone${ms.length === 1 ? "" : "s"}, ${tok(amount)}</dd></div>
+      <div><dt>Next change</dt><dd>${a?.until ? `in ${cd(a.until)}` : `<span class="muted">none scheduled</span>`}</dd></div>
+    </dl>
+    <p class="gen-note">The app asks <code>PaidToRun.canWrite("${esc(module)}")</code> before every edit. Reading and exporting are never blocked.</p>
+  </section>`;
+}
+
 function billing(v: ViewState): string {
   const s = v.snap!;
   const total = s.milestones.reduce((a, m) => a + m.terms.amount, 0n);
+  const vendorName = isShop(s) ? "Northwind Studio" : "the vendor";
+  const expired = !s.accepted && s.milestones.some((m) => m.terms.due + m.terms.grace < v.now);
   const rows = s.milestones
     .map((m, i) => {
       const st = milestoneStatus(m, v.now);
@@ -309,30 +388,32 @@ function billing(v: ViewState): string {
             open && !deposited ? btn(v, "deposit", `Deposit ${fmtAmount(m.terms.amount)}`, { index: i, role: "client", kind: "primary" }) : "",
             open && delivered && deposited ? btn(v, "approve", "Approve delivery", { index: i, role: "client", kind: "primary" }) : "",
             open && delivered && deposited && !m.disputedAt ? btn(v, "dispute", "Dispute", { index: i, role: "client" }) : "",
-            open && deposited && refundable(m, v.now)
-              ? btn(v, "refund", "Refund", { index: i, role: "client", kind: "ghost" })
-              : "",
+            open && deposited && refundable(m, v.now) ? btn(v, "refund", "Refund", { index: i, role: "client", kind: "ghost" }) : "",
           ].join("");
       return `<div class="bill-row tone-${st.tone}">
         <div class="bill-mod"><b>${esc(m.terms.module)}</b><span class="num">${tok(m.terms.amount)}</span></div>
         <div class="bill-st">${st.label}${st.until ? ` <span class="muted">${st.untilLabel} ${cd(st.until)}</span>` : ""}${
           m.deliverable && open ? `<code class="hash" title="${m.deliverable}">${short(m.deliverable, 6, 4)}</code>` : ""
         }</div>
-        <div class="bill-acts">${acts}</div>
+        ${acts ? `<div class="bill-acts">${acts}<span class="signs-as">signs as Client</span></div>` : ""}
       </div>`;
     })
     .join("");
   const owed = s.owed.client;
-  return `<section class="billing">
+  return `<section class="billing" id="billing">
     <header class="bill-head">
-      <div><h3>Agreement with Northwind Studio</h3>
+      <div><h3>Agreement with ${esc(isShop(s) ? "Northwind Studio" : "the vendor")}</h3>
       <p class="muted">Your money waits in the contract until you approve the work.</p></div>
       <div class="bill-bal"><span class="muted">Your balance</span><b class="num">${s.balances.client === null ? "n/a" : tok(s.balances.client)}</b></div>
     </header>
     ${
       s.accepted
         ? ""
-        : `<div class="accept"><p>Northwind Studio proposed these terms. Accepting restates the token and the total (${tok(total)}), so a different deal can't be signed by mistake.</p>${btn(v, "accept", "Accept terms", { role: "client", kind: "primary" })}</div>`
+        : `<div class="accept"><p>${esc(cap(vendorName))} proposed these terms. Accepting restates the token and the total (${tok(total)}), so a different deal can't be signed by mistake.</p>${
+            expired
+              ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The vendor can extend the due date, or start a new demo agreement.</p>`
+              : ""
+          }<div class="bill-acts">${btn(v, "accept", "Accept terms", { role: "client", kind: "primary" })}<span class="signs-as">signs as Client</span></div></div>`
     }
     ${owed > 0n ? `<div class="owed">${tok(owed)} is waiting for you. ${btn(v, "withdraw-client", "Withdraw", { role: "any" })}</div>` : ""}
     <div class="bill-rows">${rows}</div>
@@ -341,28 +422,44 @@ function billing(v: ViewState): string {
 
 export function clientPane(v: ViewState): string {
   const s = v.snap;
+  const shop = !s || isShop(s);
+  const modules = s?.modules ?? SHOP_MODULES;
   const head = `
     <header class="erp-head">
-      <div class="erp-brand"><span class="erp-mark" aria-hidden="true">A</span><div><h2>Aurora Joias</h2><p>Back office</p></div></div>
+      <div class="erp-brand"><span class="erp-mark" aria-hidden="true">${shop ? "A" : "C"}</span><div><h2>${shop ? "Aurora Joias" : "Client's software"}</h2><p>${
+        shop ? "Back office" : "Modules this agreement governs"
+      }</p></div></div>
       <nav class="erp-nav" aria-label="Modules">
-        ${(s?.modules ?? ["inventory", "reports"]).map((m) => `<a class="nav-i st-${s?.access[m]?.state ?? "Active"}" href="#mod-${m}"><i></i>${m === "reports" ? "Reports" : "Inventory"}</a>`).join("")}
+        ${modules
+          .map((m) => {
+            const st = s?.access[m]?.state ?? "Active";
+            return `<a class="nav-i st-${st}" href="#mod-${esc(m)}"><i></i>${m === "reports" ? "Reports" : esc(cap(m))}<span class="nav-st">${STATE_WORD[st]}</span></a>`;
+          })
+          .join("")}
       </nav>
       ${s ? keyLine(v, "client", s.parties.client) : ""}
     </header>`;
   if (!s) return head + `<div class="pane-empty">The client's software appears here.</div>`;
+  const mods = s.modules
+    .map((m) => (m === "inventory" ? inventoryModule(v, s.access[m]) : m === "reports" ? reportsModule(v, s.access[m]) : genericModule(v, m, s.access[m])))
+    .join("");
   return `${head}
-    <div class="erp-body">
-      ${inventoryModule(v, s.access.inventory, s.accepted)}
-      ${reportsModule(v, s.access.reports, s.accepted)}
+    <div class="erp-body ${shop ? "" : "is-generic"}">
+      ${mods}
       ${billing(v)}
     </div>
-    <footer class="erp-foot">Software by Northwind Studio. Module access is read from the agreement on Stellar ${v.chain.kind === "mock" ? "(mock chain)" : "testnet"}.</footer>`;
+    <footer class="erp-foot">Software by ${shop ? "Northwind Studio" : "the vendor"}. Module access is read from the agreement on Stellar ${
+      v.chain.kind === "mock" ? "(mock chain)" : "testnet"
+    } through the paid-to-run SDK (<code>PaidToRun.access</code>, <code>canWrite</code>).</footer>`;
 }
 
 /* ---------------------------------------------------------------- setup */
 
 export function setupView(v: ViewState, steps: SetupStep[] | null, error: string | null): string {
   const mock = v.chain.kind === "mock";
+  const keys = v.chain.state.keys;
+  // Keys without an agreement: a setup that stopped part-way. It resumes, it doesn't start over.
+  const resumable = !mock && !v.chain.state.contractId && !!(keys.vendor || keys.client || keys.issuer);
   const list = steps
     ? `<ol class="setup-steps">${steps
         .map(
@@ -376,7 +473,7 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <h1>Watch software follow the payment.</h1>
     <p class="lede">Aurora Joias runs a back office built by Northwind Studio. Each module is paid by one milestone of an agreement on Stellar, and the software asks that agreement what it may do. Leave inventory unpaid and watch it go to grace, then read-only, without anyone deleting a thing.</p>
     <div class="setup-actions">
-      ${steps && !error ? "" : `<button class="btn primary big" data-act="setup">${error ? "Retry setup" : "New demo agreement"}</button>`}
+      ${steps && !error ? "" : `<button class="btn primary big" data-act="setup">${error ? "Retry setup" : resumable ? "Resume setup" : "New demo agreement"}</button>`}
       <button class="btn big ghost" data-act="open">Open existing agreement</button>
     </div>
     ${list}
@@ -396,7 +493,8 @@ export interface LogEntry {
   at: number;
   actor: string;
   label: string;
-  status: "pending" | "confirmed" | "failed";
+  /** "unknown": sent, but no confirmation in time; it may have landed. */
+  status: "pending" | "confirmed" | "failed" | "unknown";
   phase?: string;
   hash?: string;
   error?: string;
@@ -410,8 +508,16 @@ export function logView(v: ViewState, entries: LogEntry[]): string {
         <time>${new Date(e.at).toLocaleTimeString("en-US", { hour12: false })}</time>
         <span class="lg-actor">${esc(e.actor)}</span>
         <span class="lg-label">${esc(e.label)}</span>
-        <span class="lg-status">${e.status === "pending" ? `<span class="spin"></span>${esc(e.phase ?? "pending")}` : e.status === "confirmed" ? `${icon.check}Confirmed` : "Failed"}</span>
-        <span class="lg-detail">${e.hash ? link(v.chain, "tx", e.hash, short(e.hash, 8, 6)) : e.error ? `<span class="bad">${esc(e.error)}</span>` : ""}</span>
+        <span class="lg-status">${
+          e.status === "pending"
+            ? `<span class="spin"></span>${esc(e.phase ?? "pending")}`
+            : e.status === "confirmed"
+              ? `${icon.check}Confirmed`
+              : e.status === "unknown"
+                ? "May have landed"
+                : "Failed"
+        }</span>
+        <span class="lg-detail">${e.hash ? link(v.chain, "tx", e.hash, short(e.hash, 8, 6)) : ""}${e.error ? `<span class="${e.status === "unknown" ? "warn" : "bad"}" title="${esc(e.error)}">${e.hash ? " " : ""}${esc(e.error)}</span>` : ""}</span>
       </li>`,
     )
     .join("")}</ol>`;

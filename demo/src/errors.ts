@@ -1,3 +1,5 @@
+import { ASSET_CODE } from "./config";
+
 /** Contract error codes, as in contracts/agreement/src/lib.rs (enum Error). */
 export const ERROR_NAMES: Record<number, string> = {
   1: "InvalidTerms",
@@ -17,6 +19,8 @@ export const ERROR_NAMES: Record<number, string> = {
   15: "TooLate",
   16: "NothingOwed",
   17: "UnsupportedToken",
+  18: "Underfunded",
+  19: "TermsExpired",
 };
 
 const DEFAULT_MESSAGES: Record<string, string> = {
@@ -37,13 +41,15 @@ const DEFAULT_MESSAGES: Record<string, string> = {
   TooLate: "The review window is over, so it's too late to dispute.",
   NothingOwed: "Nothing is waiting to be withdrawn for this address.",
   UnsupportedToken: "The token must be a Stellar Asset Contract.",
+  Underfunded: "The contract holds less than it has to pay out (the token's issuer clawed funds back), so nothing was paid.",
+  TermsExpired: "A payment deadline in these terms has already passed, grace included. The vendor has to extend it or propose new terms.",
 };
 
 /** Messages that depend on which function failed. */
 const BY_FN: Record<string, Record<string, string>> = {
   release: {
     TooEarly: "Review window still open. Release works once it ends without a dispute.",
-    Disputed: "Disputed: the deposit waits for an approval, a settlement, or the 30-day split.",
+    Disputed: "Disputed: the deposit waits for an approval, a split both sign, or the 30-day half split.",
     NotDeposited: "Nothing to release: this milestone isn't deposited yet.",
   },
   refund: {
@@ -54,6 +60,9 @@ const BY_FN: Record<string, Record<string, string>> = {
   extend: { InvalidTerms: "The new due date must be later than the current one.", AlreadyPaid: "Already deposited: there's nothing to extend." },
   settle: { InvalidTerms: "The vendor's share must be between 0 and the milestone amount." },
   deposit: { AlreadyPaid: "This milestone is already deposited." },
+  accept: {
+    TermsExpired: "These terms expired: a payment deadline and its grace already passed. The vendor can extend the due date, or start a new demo agreement.",
+  },
 };
 
 export class ContractError extends Error {
@@ -67,25 +76,85 @@ export class ContractError extends Error {
   }
 }
 
+/** An error raised by the token (the PTRUSD Stellar Asset Contract), not by the agreement. */
+export class TokenError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+    this.name = "TokenError";
+  }
+}
+
+/** The transaction was sent (or may have been) but its outcome is unknown. */
+export class UncertainTxError extends Error {
+  constructor(message: string, readonly hash: string) {
+    super(message);
+    this.name = "UncertainTxError";
+  }
+}
+
+/** An RPC call that didn't answer in time. */
+export class TimeoutError extends Error {
+  constructor(what: string, ms: number) {
+    super(`Testnet RPC didn't answer ${what} within ${Math.round(ms / 1000)} s.`);
+    this.name = "TimeoutError";
+  }
+}
+
+/** The contract exists (or not) but isn't a paid-to-run agreement. */
+export class NotAgreementError extends Error {
+  constructor() {
+    super("This contract isn't a paid-to-run agreement (or it doesn't exist on this network).");
+    this.name = "NotAgreementError";
+  }
+}
+
 export function contractError(code: number, fn?: string): ContractError {
   const name = ERROR_NAMES[code] ?? `Error${code}`;
   const msg = (fn && BY_FN[fn]?.[name]) ?? DEFAULT_MESSAGES[name] ?? `The contract refused (#${code}).`;
   return new ContractError(code, name, msg);
 }
 
-/** Finds "Error(Contract, #9)" in a simulation or host error string. */
-export function parseContractError(text: string, fn?: string): ContractError | null {
+/** Stellar Asset Contract error codes (soroban-env-host `ContractError` of the SAC). */
+export function tokenError(code: number): TokenError {
+  const msg: Record<number, string> = {
+    10: `Not enough ${ASSET_CODE} in this account.`,
+    11: `This account isn't authorized to hold ${ASSET_CODE}.`,
+    13: `This account has no ${ASSET_CODE} trustline.`,
+  };
+  return new TokenError(code, msg[code] ?? `The ${ASSET_CODE} token refused the transfer (#${code}).`);
+}
+
+/**
+ * Finds "Error(Contract, #N)" in a simulation or host error string and says
+ * whose error it is. The host's event log names the contract that raised
+ * each error; an error raised by another contract (the token) is a token
+ * error, even when the agreement passes it on with the same code.
+ */
+export function parseContractError(text: string, fn?: string, agreementId?: string): ContractError | TokenError | null {
   const m = /Error\(Contract, #(\d+)\)/.exec(text);
-  return m ? contractError(Number(m[1]), fn) : null;
+  if (!m) return null;
+  const code = Number(m[1]);
+  if (/balance is not sufficient|resulting balance is not within/i.test(text)) return tokenError(10);
+  if (agreementId) {
+    for (const line of text.split("\n")) {
+      const e = /Error\(Contract, #(\d+)\)/.exec(line);
+      const c = /contract:\s*(C[A-Z2-7]{55})/.exec(line);
+      if (e && c && c[1] !== agreementId) return tokenError(Number(e[1]));
+    }
+  }
+  // Without an event log: the agreement's deposit can never fail with its own #10.
+  if (fn === "deposit" && code === 10) return tokenError(10);
+  return contractError(code, fn);
 }
 
 /** A short, human message for anything thrown by the chain layer. */
 export function humanError(err: unknown): string {
-  if (err instanceof ContractError) return err.message;
+  if (err instanceof ContractError || err instanceof TokenError || err instanceof UncertainTxError) return err.message;
+  if (err instanceof TimeoutError || err instanceof NotAgreementError) return err.message;
   const text = err instanceof Error ? err.message : String(err);
-  if (/Failed to fetch|NetworkError|ECONNREFUSED|ERR_NETWORK|Network Error/i.test(text))
+  if (/Failed to fetch|NetworkError|ECONNREFUSED|ERR_NETWORK|Network Error|ERR_INTERNET_DISCONNECTED/i.test(text))
     return "Can't reach Stellar testnet. Check the connection and try again.";
-  if (/insufficient|underfunded|balance/i.test(text)) return "Not enough balance for that.";
+  if (/insufficient|underfunded/i.test(text)) return "Not enough balance for that.";
   if (/Account not found|not found/i.test(text) && /account/i.test(text))
     return "That account doesn't exist on testnet yet (not funded).";
   return text.split("\n")[0].slice(0, 240);

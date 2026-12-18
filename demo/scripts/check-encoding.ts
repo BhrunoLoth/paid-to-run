@@ -9,7 +9,8 @@
  */
 import { readFileSync } from "node:fs";
 import { Keypair, Networks, Operation, TransactionBuilder, Account, Address, contract, scValToNative, xdr, authorizeEntry } from "@stellar/stellar-sdk";
-import { _internal, parseAccessInfo, parseMilestone } from "../src/chain";
+import { parseAccess } from "../../sdk/src/index";
+import { _internal, deployedContractId, parseMilestone } from "../src/chain";
 import { AGREEMENT_WASM_HASH, demoTerms } from "../src/config";
 import type { Action, Snapshot } from "../src/types";
 
@@ -79,12 +80,13 @@ const sample = [
     released: false,
     refunded: false,
     paid: 0n,
+    split_by_timeout: true,
   },
 ];
 const encoded = spec.nativeToScVal(sample, msType);
 const parsed = (scValToNative(encoded) as Record<string, unknown>[]).map(parseMilestone);
 check(
-  parsed[0].terms.module === "inventory" && parsed[0].terms.amount === 3_000_000_000n && parsed[0].terms.deliverBy === now + 1000 && parsed[0].deliverable === hash && parsed[0].onTime && parsed[0].depositedAt === now + 5,
+  parsed[0].terms.module === "inventory" && parsed[0].terms.amount === 3_000_000_000n && parsed[0].terms.deliverBy === now + 1000 && parsed[0].deliverable === hash && parsed[0].onTime && parsed[0].depositedAt === now + 5 && parsed[0].splitByTimeout,
   "milestones() decodes",
 );
 const accType = spec.getFunc("access").outputs[0];
@@ -92,8 +94,9 @@ for (const st of ["Active", "Grace", "ReadOnly", "Perpetual"]) {
   // The spec's Result<AccessInfo, Error> output: encode the Ok value.
   const okType = accType.type === "scSpecTypeResult" ? accType.result.okType : accType;
   const v = spec.nativeToScVal({ state: { tag: st, values: undefined }, until: 42n }, okType);
-  const a = parseAccessInfo(scValToNative(v));
-  check(a.state === st && a.until === 42, `access() decodes ${st}`);
+  // The demo reads access through the SDK: check the SDK's parser against the contract's spec.
+  const a = parseAccess(scValToNative(v));
+  check(a.state === st.toLowerCase() && a.until === 42_000, `access() decodes ${st} (SDK parseAccess)`);
 }
 
 // createCustomContract with constructor args builds and serializes
@@ -123,6 +126,15 @@ const entry = new xdr.SorobanAuthorizationEntry({
 });
 const signed = await authorizeEntry(entry, clientKp, 1000, Networks.TESTNET);
 check(signed.credentials.type === "sorobanCredentialsAddress" && signed.credentials.address.signatureExpirationLedger === 1000, "co-signer auth entry is signed");
+
+// The agreement address a retried setup derives from deployer + salt. Expected value from
+// soroban-sdk 30 (`env.deployer().with_address(vendor, [9; 32]).deployed_address()` with the
+// testnet network ID), so the demo finds an agreement whose deploy confirmation was lost.
+check(
+  deployedContractId("GCJ7QURK2XHIWEPUXLRCNI24SOKF4E7J7SV6FN6MJ27DECYIMZ3H6KV7", new Uint8Array(32).fill(9), Networks.TESTNET) ===
+    "CCFULJQHSGBPQXRBDEVIPD6726OWFZWZLPRAFJFSBNR4G3L3X4MVMCHQ",
+  "deployed contract ID matches the host's derivation",
+);
 
 if (failures) {
   console.error(`${failures} check(s) failed`);

@@ -56,6 +56,12 @@ export interface PaidToRunOptions {
    *   hosts (SaaS), where the vendor controls the network path.
    */
   offlinePolicy?: "open" | "closed";
+  /**
+   * Give up on an RPC call after this long and treat it like a network
+   * failure (the offline rule applies). Default 15 s. A hung RPC never
+   * freezes the app.
+   */
+  timeoutMs?: number;
   /** Override the chain reader (tests, custom transports). */
   reader?: AccessReader;
   /** Clock override (tests). */
@@ -115,7 +121,7 @@ export class PaidToRun {
     this.offlinePolicy = opts.offlinePolicy ?? "open";
     this.reader =
       opts.reader ??
-      chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase);
+      chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase, opts.timeoutMs ?? 15_000);
   }
 
   /** Concurrent calls for the same module share one chain read. */
@@ -178,7 +184,7 @@ export function parseAccess(native: unknown): { state: AccessState; until: numbe
   return { state, until: until === 0 ? null : until * 1000 };
 }
 
-function chainReader(contractId: string, rpcUrl: string, passphrase: string): AccessReader {
+function chainReader(contractId: string, rpcUrl: string, passphrase: string, timeoutMs: number): AccessReader {
   const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
   const contract = new Contract(contractId);
   // Read-only calls are simulated, never submitted: no key and no fee needed.
@@ -188,8 +194,14 @@ function chainReader(contractId: string, rpcUrl: string, passphrase: string): Ac
       .addOperation(contract.call("access", nativeToScVal(module, { type: "symbol" })))
       .setTimeout(30)
       .build();
-    // A network failure throws here and is handled by the offline rule.
-    const sim = await server.simulateTransaction(tx);
+    // A network failure or a hung RPC throws here and is handled by the offline rule.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sim = await Promise.race([
+      server.simulateTransaction(tx),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`RPC didn't answer in ${timeoutMs} ms`)), timeoutMs);
+      }),
+    ]).finally(() => clearTimeout(timer));
     if (rpc.Api.isSimulationError(sim)) {
       // The RPC answered, so this is not a network problem: a wrong module,
       // a wrong or missing contract, or a wrong network. Never fall back.

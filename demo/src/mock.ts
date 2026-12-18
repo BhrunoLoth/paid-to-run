@@ -3,11 +3,15 @@
  * that can run fast. Mirrors contracts/agreement/src/lib.rs closely enough to
  * click through the whole flow without a network. Nothing here is on chain.
  */
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { ASSET_CODE, DISPUTE_PERIOD, demoTerms } from "./config";
-import { contractError } from "./errors";
+import type { PaidToRun } from "../../sdk/src/index";
+import { mockAccess, readAccess } from "./access";
+import { contractError, tokenError } from "./errors";
 import { randomHex } from "./format";
+import { reviewEnds } from "./status";
 import type { DemoState } from "./store";
+import type { TermsInput } from "./config";
 import type { AccessInfo, AccessState, Action, Milestone, SetupResult, SetupStep, Snapshot, TxPhase, TxResult } from "./types";
 import { modulesOf, type Chain } from "./chain";
 
@@ -34,6 +38,8 @@ export class MockChain implements Chain {
   private speedX = 1;
   /** Latency of a mock transaction, ms per phase. */
   latency = 450;
+  /** One SDK client per agreement, reading through the SDK's `reader` option. */
+  private sdk = new Map<string, PaidToRun>();
 
   save(): void {}
 
@@ -75,10 +81,6 @@ export class MockChain implements Chain {
 
   /* ---------- contract rules (lib.rs) */
 
-  private reviewEnds(m: Milestone): number {
-    return Math.max(m.deliveredAt, m.depositedAt) + m.terms.review;
-  }
-
   private closed(m: Milestone): boolean {
     return m.released || m.refunded;
   }
@@ -90,7 +92,10 @@ export class MockChain implements Chain {
     if (mine.every((m) => m.released && m.paid === m.terms.amount)) return { state: "Perpetual", until: 0 };
     let out: AccessInfo = { state: "Active", until: 0 };
     for (const m of mine) {
-      if (m.depositedAt !== 0 || this.closed(m) || (m.deliverable === null && now > m.terms.deliverBy)) continue;
+      // Same skip rule as lib.rs `access`: paid, closed (unless split by the 30-day timeout),
+      // or not delivered on time with the deadline passed.
+      const closed = this.closed(m);
+      if ((m.depositedAt !== 0 && !closed) || (closed && !m.splitByTimeout) || (!m.onTime && now > m.terms.deliverBy)) continue;
       const graceEnd = m.terms.due + m.terms.grace;
       const info: AccessInfo =
         now <= m.terms.due
@@ -105,6 +110,8 @@ export class MockChain implements Chain {
 
   private payOut(a: MockAgreement, contractId: string, to: string, amount: bigint): void {
     if (amount <= 0n) return;
+    // lib.rs `pay_out`: money that isn't there (an issuer clawback) fails the whole call.
+    if ((a.balances.get(contractId) ?? 0n) < amount) throw contractError(18);
     a.balances.set(contractId, (a.balances.get(contractId) ?? 0n) - amount);
     a.balances.set(to, (a.balances.get(to) ?? 0n) + amount);
   }
@@ -136,6 +143,7 @@ export class MockChain implements Chain {
       if (v < 0n || v > amount) throw err(1);
       m.released = true;
       m.paid = v;
+      m.splitByTimeout = toVendor === null;
       this.payOut(a, id, a.parties.vendor, v);
       this.payOut(a, id, a.parties.client, amount - v);
     };
@@ -143,6 +151,7 @@ export class MockChain implements Chain {
     switch (action.fn) {
       case "accept":
         if (a.accepted) throw err(6);
+        if (ms.some((m) => m.terms.due + m.terms.grace < now)) throw err(19);
         a.accepted = true;
         return;
       case "deposit": {
@@ -150,7 +159,8 @@ export class MockChain implements Chain {
         const m = at(action.index);
         if (m.depositedAt !== 0 || this.closed(m)) throw err(3);
         const bal = a.balances.get(a.parties.client) ?? 0n;
-        if (bal < m.terms.amount) throw new Error("Not enough balance for that.");
+        // The token's own error (the SAC's BalanceError, #10), not the agreement's.
+        if (bal < m.terms.amount) throw tokenError(10);
         a.balances.set(a.parties.client, bal - m.terms.amount);
         a.balances.set(id, (a.balances.get(id) ?? 0n) + m.terms.amount);
         m.depositedAt = Math.max(now, 1);
@@ -177,7 +187,7 @@ export class MockChain implements Chain {
         if (m.depositedAt === 0) throw err(7);
         if (m.deliverable === null) throw err(8);
         if (m.disputedAt !== 0) throw err(12);
-        if (now >= this.reviewEnds(m)) throw err(15);
+        if (now >= reviewEnds(m)) throw err(15);
         m.disputedAt = Math.max(now, 1);
         return;
       }
@@ -192,7 +202,7 @@ export class MockChain implements Chain {
           split(m, null);
           return;
         }
-        if (now < this.reviewEnds(m)) throw err(9);
+        if (now < reviewEnds(m)) throw err(9);
         release(m);
         return;
       }
@@ -201,7 +211,7 @@ export class MockChain implements Chain {
         if (this.closed(m)) throw err(11);
         if (m.depositedAt === 0) throw err(7);
         if (now <= m.terms.deliverBy) throw err(9);
-        const lateStillOpen = m.disputedAt !== 0 || now < this.reviewEnds(m);
+        const lateStillOpen = m.disputedAt !== 0 || now < reviewEnds(m);
         if (m.onTime || (m.deliveredAt !== 0 && !lateStillOpen)) throw err(10);
         m.refunded = true;
         this.payOut(a, id, a.parties.client, m.terms.amount);
@@ -234,8 +244,9 @@ export class MockChain implements Chain {
     const now = this.now();
     const milestones = structuredClone(a.milestones);
     const modules = modulesOf(milestones);
-    const access: Record<string, AccessInfo> = {};
-    for (const m of modules) access[m] = this.access(a, m, now);
+    let ptr = this.sdk.get(contractId);
+    if (!ptr) this.sdk.set(contractId, (ptr = mockAccess(contractId, (m) => this.access(this.get(contractId), m, this.now()))));
+    const access = await readAccess(ptr, modules);
     return {
       contractId,
       ledger: this.ledger(),
@@ -309,17 +320,7 @@ export class MockChain implements Chain {
       accepted: false,
       owed: new Map(),
       balances: new Map([[client, 1000n * 10_000_000n]]),
-      milestones: demoTerms(now).map((t) => ({
-        terms: { ...t },
-        depositedAt: 0,
-        deliveredAt: 0,
-        deliverable: null,
-        onTime: false,
-        disputedAt: 0,
-        released: false,
-        refunded: false,
-        paid: 0n,
-      })),
+      milestones: demoTerms(now).map(fresh),
     });
     this.state.addresses = { vendor, client };
     this.state.contractId = contractId;
@@ -327,16 +328,53 @@ export class MockChain implements Chain {
     return { contractId, token };
   }
 
-  canSign(): boolean {
-    return true;
+  /**
+   * An agreement this browser has no keys for, shaped like the real congress
+   * case on testnet (deployments/testnet-congress.json): `stream` paid in
+   * full, `support` delivered on time and never paid, grace over.
+   */
+  seedCongress(): string {
+    const now = Math.floor(this.now());
+    const DAY = 86_400;
+    const U = 10_000_000n;
+    const id = fakeContractId();
+    const vendor = Keypair.random().publicKey();
+    const client = Keypair.random().publicKey();
+    const stream = fresh({ module: "stream", amount: 1200n * U, due: now - 20 * DAY, grace: 3 * DAY, deliverBy: now - 15 * DAY, review: 2 * DAY });
+    Object.assign(stream, { depositedAt: now - 21 * DAY, deliveredAt: now - 18 * DAY, deliverable: randomHex(32), onTime: true, released: true, paid: stream.terms.amount });
+    const support = fresh({ module: "support", amount: 300n * U, due: now - 6 * DAY, grace: 3 * DAY, deliverBy: now - 2 * DAY, review: 2 * DAY });
+    Object.assign(support, { deliveredAt: now - 9 * DAY, deliverable: randomHex(32), onTime: true });
+    this.agreements.set(id, {
+      parties: { vendor, client, token: fakeContractId() },
+      accepted: true,
+      owed: new Map(),
+      balances: new Map([[client, 0n], [vendor, 1200n * U]]),
+      milestones: [stream, support],
+    });
+    return id;
   }
 }
 
+function fresh(t: TermsInput): Milestone {
+  return {
+    terms: { ...t },
+    depositedAt: 0,
+    deliveredAt: 0,
+    deliverable: null,
+    onTime: false,
+    disputedAt: 0,
+    released: false,
+    refunded: false,
+    paid: 0n,
+    splitByTimeout: false,
+  };
+}
+
+/** A well-formed (checksummed) contract ID that exists nowhere. */
 function fakeContractId(): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const a = new Uint8Array(55);
+  const a = new Uint8Array(32);
   crypto.getRandomValues(a);
-  return "C" + [...a].map((b) => alphabet[b % 32]).join("");
+  return StrKey.encodeContract(a);
 }
 
 const RANK: Record<AccessState, number> = { Perpetual: 0, Active: 1, Grace: 2, ReadOnly: 3 };
