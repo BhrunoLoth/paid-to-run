@@ -77,3 +77,19 @@ test("contract errors are not swallowed by the offline rule", async () => {
   });
   await assert.rejects(ptr.access("nope"), /ModuleNotFound/);
 });
+
+test("offlinePolicy closed: read-only after the offline window or with no answer", async () => {
+  let t = 0;
+  const f = fake([{ state: "active", until: null }, "down"]);
+  const ptr = new PaidToRun({
+    contractId: "C", reader: f.reader, now: () => t, cacheTtlMs: 0, offlineMaxAgeMs: 1000, offlinePolicy: "closed",
+  });
+  await ptr.access("inventory");
+  t = 500;
+  assert.equal((await ptr.access("inventory")).state, "active");
+  t = 5000;
+  assert.equal((await ptr.access("inventory")).state, "readonly");
+
+  const never = new PaidToRun({ contractId: "C", reader: fake(["down"]).reader, offlinePolicy: "closed" });
+  assert.equal((await never.access("inventory")).state, "readonly");
+});

@@ -43,11 +43,19 @@ export interface PaidToRunOptions {
   cacheTtlMs?: number;
   /**
    * Offline rule. When the chain can't be reached, the last chain answer is
-   * kept for this long (default 72 h). After that the module reports `grace`:
-   * the app shows a warning but never locks the user out because of a network
-   * problem. With no answer ever, the module reports `active`.
+   * kept for this long (default 72 h).
    */
   offlineMaxAgeMs?: number;
+  /**
+   * What happens after `offlineMaxAgeMs` without the chain (or with no answer
+   * ever):
+   * - `"open"` (default): the module reports `grace`, or `active` if there was
+   *   never an answer. A network problem never locks anyone out. Right for
+   *   software running on the client's own machines.
+   * - `"closed"`: the module reports `readonly`. Right for software the vendor
+   *   hosts (SaaS), where the vendor controls the network path.
+   */
+  offlinePolicy?: "open" | "closed";
   /** Override the chain reader (tests, custom transports). */
   reader?: AccessReader;
   /** Clock override (tests). */
@@ -74,6 +82,11 @@ export const ERROR_CODES: Record<number, string> = {
   4: "ModuleNotFound",
   5: "NotAccepted",
   6: "AlreadyAccepted",
+  7: "NotDeposited",
+  8: "NotDelivered",
+  9: "TooEarly",
+  10: "AlreadyDelivered",
+  11: "Closed",
 };
 
 export class PaidToRun {
@@ -81,6 +94,7 @@ export class PaidToRun {
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
   private readonly offlineMaxAgeMs: number;
+  private readonly offlinePolicy: "open" | "closed";
   private readonly cache = new Map<string, { state: AccessState; until: number | null; at: number }>();
 
   constructor(opts: PaidToRunOptions) {
@@ -88,6 +102,7 @@ export class PaidToRun {
     this.now = opts.now ?? Date.now;
     this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
+    this.offlinePolicy = opts.offlinePolicy ?? "open";
     this.reader =
       opts.reader ??
       chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase);
@@ -106,9 +121,13 @@ export class PaidToRun {
     } catch (err) {
       // A wrong module or contract is a real error, not a network problem.
       if (err instanceof AgreementError) throw err;
-      if (!hit) return { module, state: "active", until: null, source: "offline", checkedAt: null };
+      const closed = this.offlinePolicy === "closed";
+      if (!hit) {
+        return { module, state: closed ? "readonly" : "active", until: null, source: "offline", checkedAt: null };
+      }
       const stale = now - hit.at > this.offlineMaxAgeMs;
-      const state: AccessState = stale && hit.state !== "perpetual" ? worst(hit.state, "grace") : hit.state;
+      let state = hit.state;
+      if (stale && state !== "perpetual") state = worst(state, closed ? "readonly" : "grace");
       return { module, state, until: hit.until, source: "offline", checkedAt: hit.at };
     }
   }
@@ -150,14 +169,17 @@ function chainReader(contractId: string, rpcUrl: string, passphrase: string): Ac
       .addOperation(contract.call("access", nativeToScVal(module, { type: "symbol" })))
       .setTimeout(30)
       .build();
+    // A network failure throws here and is handled by the offline rule.
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
+      // The RPC answered, so this is not a network problem: a wrong module,
+      // a wrong or missing contract, or a wrong network. Never fall back.
       const m = /Error\(Contract, #(\d+)\)/.exec(sim.error);
       if (m) {
         const code = Number(m[1]);
         throw new AgreementError(`${ERROR_CODES[code] ?? "ContractError"} (#${code})`, code);
       }
-      throw new Error(sim.error); // treated as a network/RPC problem
+      throw new AgreementError(`agreement ${contractId} can't be read on this network: ${sim.error.split("\n")[0]}`);
     }
     if (!sim.result) throw new Error("simulation returned no result");
     return parseAccess(scValToNative(sim.result.retval));
