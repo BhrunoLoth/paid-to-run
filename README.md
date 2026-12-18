@@ -52,7 +52,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 7 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
-| Testnet deployments of the current contract | redeploy pending: `deployments/` still holds the run of the previous version |
+| Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CD2ANECW7DUOHKRSKRM5I4RYZHLBKZ7IOACTGUAWRJQZZK4JIECSYRTA) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CA3H4A6APVLMCDMX6HQQ7ZLFITEI2Y255CNE5KVSCVI4JZI3MT3ANPOE); every transaction hash in [deployments/](deployments) |
 | Web demo (a small product configurator with two modules, Freighter) | planned |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 

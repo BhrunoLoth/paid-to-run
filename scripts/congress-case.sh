@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Replays the real case behind this project on testnet, in about 3 minutes:
 # a two-day congress live stream, delivered in full, paid in part.
-#   milestone 0  "stream"   delivered, deposited, approved (by hash) -> vendor paid
+#   milestone 0  "stream"   delivered, deposited, approved (by hash) -> vendor paid, module perpetual
 #   milestone 1  "support"  delivered, never deposited     -> read-only after grace
 # Real timers (60 s to pay, 60 s grace), no backdated dates.
 # Amounts follow the real job in dollars of the demo token (4 + 3).
