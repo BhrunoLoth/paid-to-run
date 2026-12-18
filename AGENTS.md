@@ -1,11 +1,32 @@
 # AGENTS.md
 
-Steps to build, test and run this repository on Stellar testnet. Run them in order from the repository root. Requirements: Rust, Stellar CLI 30.0.1+, Node 22.12+, network access to Stellar testnet.
+How to check, build, test and run this repository on Stellar testnet. Run commands from the repository root.
+
+Requirements: Rust with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later, Node 22.12 or later, network access to Stellar testnet.
+
+## Fast path: about 60 seconds, no Rust needed
+
+Ask the agreement already on testnet (the real congress case) what the software may do:
+
+```bash
+cd sdk && npm ci && npm run build
+node dist/cli.js status $(node -p "require('../deployments/testnet-congress.json').agreement") stream support --network testnet
+```
+
+Expected: `stream: perpetual (chain)` (paid in full) and `support: readonly (chain)` (delivered, never paid).
+
+## Full path: about 11 minutes, most of it compiling Rust the first time
 
 1. `rustup target add wasm32v1-none`
-2. `cargo test` (expected: 47 tests pass)
+2. `cargo test` (expected: 47 tests pass; about 6 minutes on a first build)
 3. `stellar contract build`
-4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/testnet.json`)
-5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/testnet-congress.json`; expected at the end: `stream` Perpetual (its only milestone was paid in full), `support` ReadOnly)
-6. `cd sdk && npm install && npm test` (expected: 9 tests pass)
-7. `node dist/cli.js status <agreement from deployments/testnet-congress.json> stream support --network testnet` (expected: `stream: perpetual`, `support: readonly`)
+4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
+5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)
+6. `cd sdk && npm ci && npm test` (expected: 9 tests pass)
+7. `node dist/cli.js status <agreement from step 5> stream support --network testnet` (expected: `stream: perpetual`, `support: readonly`)
+
+The scripts write under `deployments/local/` (ignored by git). `RECORD=1` writes the versioned files in `deployments/` instead; that is how the agreements linked from the README were recorded.
+
+## Web demo: about 2 minutes
+
+8. `cd demo && npm ci && npm run dev`, open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet: accounts from friendbot, a demo token, a fresh agreement with short timers). The client's software (right) and the vendor's console (left) read the same agreement and change state together. `?mock=1` runs the same page without a network.

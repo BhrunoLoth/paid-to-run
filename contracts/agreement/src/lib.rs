@@ -22,7 +22,8 @@
 //! | one not deposited, before its due date          | `Active`      |
 //! | one not deposited, past due, inside grace       | `Grace`       |
 //! | one not deposited, grace period over            | `ReadOnly`    |
-//! | one never delivered, delivery deadline passed   | `Active`      |
+//! | one not delivered on time, deadline passed      | `Active`      |
+//! | one split in half after an unresolved dispute   | `ReadOnly`    |
 //! | every one paid to the vendor in full            | `Perpetual`   |
 //!
 //! `ReadOnly` never means "delete" or "lock out": the client always keeps
@@ -45,8 +46,8 @@
 //! ```
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    Env, Executable, Symbol, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
+    Address, BytesN, Env, Executable, Symbol, Vec,
 };
 
 #[cfg(test)]
@@ -95,6 +96,9 @@ pub struct Milestone {
     pub refunded: bool,
     /// What went to the vendor when the milestone closed.
     pub paid: i128,
+    /// Closed by the half-and-half split after an unresolved dispute. The
+    /// module stays restricted: half paid is not paid.
+    pub split_by_timeout: bool,
 }
 
 impl Milestone {
@@ -105,8 +109,13 @@ impl Milestone {
     /// The client's review window starts when the client can see both the
     /// work and their own money in the contract, whichever comes last.
     fn review_ends(&self) -> u64 {
+        // Paying late doesn't reopen a review that already ran: the deposit
+        // counts as made by the end of the grace period at the latest.
+        let paid = self
+            .deposited_at
+            .min(self.terms.due.saturating_add(self.terms.grace));
         self.delivered_at
-            .max(self.deposited_at)
+            .max(paid)
             .saturating_add(self.terms.review)
     }
 }
@@ -170,6 +179,12 @@ pub enum Error {
     /// The token must be a Stellar Asset Contract (such as USDC's), whose
     /// behaviour no party to the agreement can change.
     UnsupportedToken = 17,
+    /// The contract holds less than it must pay out (the token's issuer
+    /// clawed funds back).
+    Underfunded = 18,
+    /// A payment deadline has already passed with its grace period; the
+    /// vendor must propose new terms.
+    TermsExpired = 19,
 }
 
 /// Keep the agreement alive for months without anyone touching it.
@@ -333,6 +348,7 @@ impl Agreement {
                 released: false,
                 refunded: false,
                 paid: 0,
+                split_by_timeout: false,
             });
         }
         env.storage().instance().set(
@@ -369,6 +385,13 @@ impl Agreement {
             .sum();
         if token != parties.token || total != agreed {
             return Err(Error::TermsMismatch);
+        }
+        let now = env.ledger().timestamp();
+        if Self::milestones(env.clone())
+            .iter()
+            .any(|m| m.terms.due.saturating_add(m.terms.grace) < now)
+        {
+            return Err(Error::TermsExpired);
         }
         env.storage().instance().set(&Key::Accepted, &true);
         bump(&env);
@@ -612,13 +635,15 @@ impl Agreement {
             until: 0,
         };
         for m in ms.iter() {
-            // Paid, or closed: nothing is owed for this milestone. A vendor
-            // who let the delivery deadline pass without delivering (and a
-            // refund, which needs that) never counts against the client.
+            // Nothing is owed for this milestone when it's paid, closed by
+            // approval, silence, refund or a split both signed, or when the
+            // vendor missed the delivery deadline: only work delivered on
+            // time can restrict the client. A split forced by an unresolved
+            // dispute paid the vendor only half, so it still restricts.
             if m.terms.module != module
-                || m.deposited_at != 0
-                || m.closed()
-                || (m.deliverable.is_none() && now > m.terms.deliver_by)
+                || (m.deposited_at != 0 && !m.closed())
+                || (m.closed() && !m.split_by_timeout)
+                || (!m.on_time && now > m.terms.deliver_by)
             {
                 continue;
             }
@@ -734,6 +759,7 @@ impl Agreement {
             return Err(Error::NotDeposited);
         }
         let amount = m.terms.amount;
+        let forced = to_vendor.is_none();
         let to_vendor = to_vendor.unwrap_or(amount / 2);
         if to_vendor < 0 || to_vendor > amount {
             return Err(Error::InvalidTerms);
@@ -741,6 +767,7 @@ impl Agreement {
         let to_client = amount - to_vendor;
         m.released = true;
         m.paid = to_vendor;
+        m.split_by_timeout = forced;
         ms.set(index, m);
         Self::save(env, &ms);
         Self::pay_out(env, &parties.token, &parties.vendor, to_vendor);
@@ -762,11 +789,14 @@ impl Agreement {
         if amount <= 0 {
             return;
         }
-        let sent = token::Client::new(env, token).try_transfer(
-            &env.current_contract_address(),
-            to,
-            &amount,
-        );
+        let tc = token::Client::new(env, token);
+        let me = env.current_contract_address();
+        // Money that isn't there (an issuer clawback) can't be owed: fail
+        // the whole call instead of recording a claim with nothing behind it.
+        if tc.balance(&me) < amount {
+            panic_with_error!(env, Error::Underfunded);
+        }
+        let sent = tc.try_transfer(&me, to, &amount);
         if !matches!(sent, Ok(Ok(()))) {
             let key = Key::Owed(to.clone());
             let before: i128 = env.storage().instance().get(&key).unwrap_or(0);

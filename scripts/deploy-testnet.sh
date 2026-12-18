@@ -6,7 +6,8 @@
 #   milestone 1  "reports"    400 PTRUSD  due in 7 days, grace 3 days
 # The client accepts the terms. Nothing is deposited: drive the demo by hand
 # (commands printed at the end) or from the web demo.
-# Writes deployments/testnet.json.
+# Writes deployments/local/testnet.json (RECORD=1 writes the versioned
+# deployments/testnet.json instead, for the agreements the README links to).
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 
@@ -28,8 +29,10 @@ log "Client accepts the terms"
 TX_ACCEPT=$(tx ptr-client "$AGREEMENT" accept --token "$TOKEN" --total 7000000000)
 for m in inventory reports; do echo "$m: $(view "$AGREEMENT" access --module $m)" >&2; done
 
-mkdir -p deployments
-cat > deployments/testnet.json <<JSON
+OUT=deployments/testnet.json
+[[ ${RECORD:-0} == 1 ]] || OUT=deployments/local/testnet.json
+mkdir -p "$(dirname "$OUT")"
+cat > "$OUT" <<JSON
 {
   "network": "$NET",
   "purpose": "live demo, short timers",
@@ -45,7 +48,7 @@ JSON
 
 cat <<TXT
 
-Done: deployments/testnet.json. inventory falls to grace in ${DUE0}s and to read-only $((DUE0 + GRACE0))s from now.
+Done: $OUT. inventory falls to grace in ${DUE0}s and to read-only $((DUE0 + GRACE0))s from now.
   stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- access --module inventory
   stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- deposit --from $CLIENT --index 0
   stellar contract invoke --id $AGREEMENT --source ptr-vendor --network $NET -- deliver --index 0 --hash $(sha demo-inventory-v1)

@@ -5,7 +5,8 @@
 #   milestone 1  "support"  delivered, never deposited     -> read-only after grace
 # Real timers (60 s to pay, 60 s grace), no backdated dates.
 # Amounts follow the real job in dollars of the demo token (4 + 3).
-# Writes deployments/testnet-congress.json.
+# Writes deployments/local/testnet-congress.json (RECORD=1 writes the versioned
+# deployments/testnet-congress.json instead, for the agreements the README links to).
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 
@@ -39,8 +40,10 @@ SUPPORT=$(view "$AGREEMENT" access --module support)
 echo "stream:  $STREAM" >&2
 echo "support: $SUPPORT" >&2
 
-mkdir -p deployments
-cat > deployments/testnet-congress.json <<JSON
+OUT=deployments/testnet-congress.json
+[[ ${RECORD:-0} == 1 ]] || OUT=deployments/local/testnet-congress.json
+mkdir -p "$(dirname "$OUT")"
+cat > "$OUT" <<JSON
 {
   "network": "$NET",
   "case": "Congress live stream: both stages delivered, only the first paid",
@@ -59,4 +62,5 @@ cat > deployments/testnet-congress.json <<JSON
   "access_after_grace": { "stream": $STREAM, "support": $SUPPORT }
 }
 JSON
-echo "Done: deployments/testnet-congress.json" >&2
+echo "Done: $OUT" >&2
+echo "Check it any time: (cd sdk && npm ci && npm run build && node dist/cli.js status $AGREEMENT stream support --network $NET)" >&2

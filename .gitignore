@@ -6,3 +6,4 @@ node_modules/
 sdk/dist/
 sdk/dist-test/
 test_snapshots/
+deployments/local/

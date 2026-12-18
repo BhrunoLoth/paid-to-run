@@ -145,7 +145,7 @@ fn modules_are_independent() {
 #[test]
 fn unaccepted_agreement_governs_nothing() {
     let s = setup_unaccepted();
-    s.at(16 * DAY);
+    s.at(12 * DAY);
     assert_eq!(s.state(inv()), Access::Active);
     assert_eq!(
         s.agreement.try_deposit(&s.client, &0),
@@ -153,7 +153,7 @@ fn unaccepted_agreement_governs_nothing() {
     );
     s.agreement.accept(&s.token.address, &700);
     assert_eq!(s.env.auths()[0].0, s.client);
-    assert_eq!(s.state(inv()), Access::ReadOnly);
+    assert_eq!(s.state(inv()), Access::Grace);
     assert_eq!(
         s.agreement.try_accept(&s.token.address, &700),
         Err(Ok(Error::AlreadyAccepted))
@@ -611,8 +611,9 @@ fn a_dispute_stops_silence_and_ends_in_a_split_if_nobody_agrees() {
     assert_eq!(s.token.balance(&s.vendor), 150);
     assert_eq!(s.token.balance(&s.client), 850);
     assert_eq!(s.contract_balance(), 0);
-    // Half paid is not paid in full: the module never becomes perpetual.
-    assert_eq!(s.state(inv()), Access::Active);
+    // Half paid is not paid: the module stays read-only (export still
+    // works). Only a split both sides sign lifts the restriction.
+    assert_eq!(s.state(inv()), Access::ReadOnly);
 }
 
 #[test]
@@ -1005,4 +1006,149 @@ fn only_the_right_party_signs_each_step() {
         s.agreement.accept(&s.token.address, &700);
     }));
     assert!(r.is_err());
+}
+
+// ---------- review 4 (round-2 debate, commit 45f5ef4) ----------
+
+#[test]
+fn late_work_never_restricts_the_client() {
+    // R4-A1: a hash delivered after the deadline doesn't bring the
+    // restriction back, so there's nothing to escape with deposit + refund.
+    let s = setup();
+    s.at(25 * DAY);
+    assert_eq!(s.state(inv()), Access::Active);
+    s.agreement.deliver(&0, &s.hash(9));
+    assert!(!s.agreement.milestones().get(0).unwrap().on_time);
+    assert_eq!(s.state(inv()), Access::Active);
+    s.at(400 * DAY);
+    assert_eq!(s.state(inv()), Access::Active);
+}
+
+#[test]
+fn paying_late_does_not_reopen_the_review() {
+    // R4-A2: a late payer can't buy a fresh dispute window and a 50% discount.
+    let s = setup();
+    s.at(5 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // on time
+    s.at(200 * DAY);
+    assert_eq!(s.state(inv()), Access::ReadOnly);
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::TooLate)));
+    s.agreement.release(&0); // review ran long ago
+    assert_eq!(s.token.balance(&s.vendor), 300);
+    assert_eq!(s.state(inv()), Access::Perpetual);
+}
+
+#[test]
+fn paying_inside_grace_keeps_the_full_review() {
+    let s = setup();
+    s.at(5 * DAY);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.at(14 * DAY); // inside grace (due 10, grace to 15)
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
+    s.agreement.dispute(&0);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+}
+
+#[test]
+fn a_split_both_sign_lifts_the_restriction_a_forced_one_does_not() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deposit(&s.client, &1);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.deliver(&1, &s.hash(2));
+    s.agreement.dispute(&0);
+    s.agreement.dispute(&1);
+    s.agreement.settle(&0, &150);
+    s.at(31 * DAY);
+    s.agreement.release(&1); // forced half-and-half
+    let m = s.agreement.milestones().get(1).unwrap();
+    assert!(m.split_by_timeout && m.paid == 200);
+    s.at(32 * DAY);
+    assert_eq!(s.state(inv()), Access::Active);
+    assert_eq!(s.state(rep()), Access::ReadOnly);
+}
+
+#[test]
+fn money_clawed_back_is_never_recorded_as_owed() {
+    // R4-A3: after an issuer clawback the payout fails instead of closing
+    // the milestone with a claim that nothing backs.
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    asset.issuer().set_flag(IssuerFlags::RevocableFlag);
+    asset.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
+    let tok_id = asset.address();
+    let sac = StellarAssetClient::new(&env, &tok_id);
+    sac.mint(&client, &1_000);
+    let t = vec![
+        &env,
+        MilestoneTerms {
+            module: inv(),
+            amount: 300,
+            due: 10 * DAY,
+            grace: 5 * DAY,
+            deliver_by: 20 * DAY,
+            review: 3 * DAY,
+        },
+    ];
+    let id = env.register(
+        Agreement,
+        (vendor.clone(), client.clone(), tok_id.clone(), t),
+    );
+    let a = AgreementClient::new(&env, &id);
+    a.accept(&tok_id, &300);
+    a.deposit(&client, &0);
+    let h = BytesN::from_array(&env, &[1; 32]);
+    a.deliver(&0, &h);
+    sac.clawback(&id, &300);
+    assert_eq!(a.try_approve(&0, &h), Err(Ok(Error::Underfunded)));
+    assert!(!a.milestones().get(0).unwrap().released);
+    assert_eq!(a.owed(&vendor), 0);
+}
+
+#[test]
+fn expired_terms_cannot_be_accepted() {
+    // R4-A4: accepting after a payment deadline and its grace would lock
+    // the module at once; the vendor must propose new terms.
+    let s = setup_unaccepted();
+    s.at(16 * DAY);
+    assert_eq!(
+        s.agreement.try_accept(&s.token.address, &700),
+        Err(Ok(Error::TermsExpired))
+    );
+}
+
+#[test]
+fn the_contract_cannot_deposit_to_itself() {
+    let b = blocky();
+    b.a.deposit(&b.client, &0);
+    b.env.ledger().set_timestamp(21 * DAY);
+    b.sac.set_authorized(&b.client, &false);
+    b.a.refund(&0);
+    assert_eq!(b.tok.balance(&b.a.address), 301);
+    assert!(b.a.try_deposit(&b.a.address, &0).is_err());
+}
+
+#[test]
+fn a_closed_milestone_never_pays_twice() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+    s.agreement.settle(&0, &100);
+    assert_eq!(s.agreement.try_settle(&0, &300), Err(Ok(Error::Closed)));
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(1)),
+        Err(Ok(Error::Closed))
+    );
+    s.at(60 * DAY);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Closed)));
+    assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::Closed)));
+    assert_eq!(s.token.balance(&s.vendor), 100);
+    assert_eq!(s.contract_balance(), 0);
 }

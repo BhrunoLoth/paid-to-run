@@ -93,6 +93,8 @@ export const ERROR_CODES: Record<number, string> = {
   15: "TooLate",
   16: "NothingOwed",
   17: "UnsupportedToken",
+  18: "Underfunded",
+  19: "TermsExpired",
 };
 
 export class PaidToRun {
