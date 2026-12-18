@@ -1,0 +1,165 @@
+/**
+ * paid-to-run SDK: ask an agreement on Stellar what your software may do
+ * with a module, with a cache and a documented offline rule.
+ *
+ *   const ptr = new PaidToRun({ contractId, network: "testnet" });
+ *   const a = await ptr.access("inventory");
+ *   if (a.state === "readonly") showBanner(a); // keep reads and exports working
+ */
+import {
+  Account,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  Networks,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc,
+  scValToNative,
+} from "@stellar/stellar-sdk";
+
+export type AccessState = "active" | "grace" | "readonly" | "perpetual";
+
+export interface AccessInfo {
+  module: string;
+  state: AccessState;
+  /** When the state is expected to change (ms since epoch), null if never. */
+  until: number | null;
+  /** Where the answer came from. */
+  source: "chain" | "cache" | "offline";
+  /** When the chain last answered for this module (ms since epoch), null if never. */
+  checkedAt: number | null;
+}
+
+/** Reads `access(module)` from the chain. Injectable for tests. */
+export type AccessReader = (module: string) => Promise<{ state: AccessState; until: number | null }>;
+
+export interface PaidToRunOptions {
+  contractId: string;
+  network?: "testnet" | "mainnet";
+  rpcUrl?: string;
+  networkPassphrase?: string;
+  /** Reuse a chain answer for this long. Default 60 s. */
+  cacheTtlMs?: number;
+  /**
+   * Offline rule. When the chain can't be reached, the last chain answer is
+   * kept for this long (default 72 h). After that the module reports `grace`:
+   * the app shows a warning but never locks the user out because of a network
+   * problem. With no answer ever, the module reports `active`.
+   */
+  offlineMaxAgeMs?: number;
+  /** Override the chain reader (tests, custom transports). */
+  reader?: AccessReader;
+  /** Clock override (tests). */
+  now?: () => number;
+}
+
+const DEFAULTS = {
+  testnet: { rpcUrl: "https://soroban-testnet.stellar.org", passphrase: Networks.TESTNET },
+  mainnet: { rpcUrl: "https://mainnet.sorobanrpc.com", passphrase: Networks.PUBLIC },
+} as const;
+
+export class AgreementError extends Error {
+  constructor(message: string, readonly code?: number) {
+    super(message);
+    this.name = "AgreementError";
+  }
+}
+
+/** Contract error codes, as in contracts/agreement/src/lib.rs. */
+export const ERROR_CODES: Record<number, string> = {
+  1: "InvalidTerms",
+  2: "MilestoneNotFound",
+  3: "AlreadyPaid",
+  4: "ModuleNotFound",
+  5: "NotAccepted",
+  6: "AlreadyAccepted",
+};
+
+export class PaidToRun {
+  private readonly reader: AccessReader;
+  private readonly now: () => number;
+  private readonly cacheTtlMs: number;
+  private readonly offlineMaxAgeMs: number;
+  private readonly cache = new Map<string, { state: AccessState; until: number | null; at: number }>();
+
+  constructor(opts: PaidToRunOptions) {
+    const net = DEFAULTS[opts.network ?? "testnet"];
+    this.now = opts.now ?? Date.now;
+    this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
+    this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
+    this.reader =
+      opts.reader ??
+      chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase);
+  }
+
+  async access(module: string): Promise<AccessInfo> {
+    const now = this.now();
+    const hit = this.cache.get(module);
+    if (hit && now - hit.at < this.cacheTtlMs) {
+      return { module, state: hit.state, until: hit.until, source: "cache", checkedAt: hit.at };
+    }
+    try {
+      const fresh = await this.reader(module);
+      this.cache.set(module, { ...fresh, at: now });
+      return { module, ...fresh, source: "chain", checkedAt: now };
+    } catch (err) {
+      // A wrong module or contract is a real error, not a network problem.
+      if (err instanceof AgreementError) throw err;
+      if (!hit) return { module, state: "active", until: null, source: "offline", checkedAt: null };
+      const stale = now - hit.at > this.offlineMaxAgeMs;
+      const state: AccessState = stale && hit.state !== "perpetual" ? worst(hit.state, "grace") : hit.state;
+      return { module, state, until: hit.until, source: "offline", checkedAt: hit.at };
+    }
+  }
+
+  /** True when the app may create and change data in this module. Reads are always allowed. */
+  async canWrite(module: string): Promise<boolean> {
+    return (await this.access(module)).state !== "readonly";
+  }
+}
+
+const RANK: Record<AccessState, number> = { perpetual: 0, active: 1, grace: 2, readonly: 3 };
+function worst(a: AccessState, b: AccessState): AccessState {
+  return RANK[a] >= RANK[b] ? a : b;
+}
+
+/** Parses the contract's AccessInfo { state: Access, until: u64 }. */
+export function parseAccess(native: unknown): { state: AccessState; until: number | null } {
+  const v = native as { state: unknown; until: bigint | number };
+  const tag = Array.isArray(v.state) ? v.state[0] : v.state;
+  const map: Record<string, AccessState> = {
+    Active: "active",
+    Grace: "grace",
+    ReadOnly: "readonly",
+    Perpetual: "perpetual",
+  };
+  const state = map[String(tag)];
+  if (!state) throw new AgreementError(`unexpected access state: ${String(tag)}`);
+  const until = Number(v.until);
+  return { state, until: until === 0 ? null : until * 1000 };
+}
+
+function chainReader(contractId: string, rpcUrl: string, passphrase: string): AccessReader {
+  const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  const contract = new Contract(contractId);
+  // Read-only calls are simulated, never submitted: no key and no fee needed.
+  const source = new Account(Keypair.random().publicKey(), "0");
+  return async (module) => {
+    const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: passphrase })
+      .addOperation(contract.call("access", nativeToScVal(module, { type: "symbol" })))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      const m = /Error\(Contract, #(\d+)\)/.exec(sim.error);
+      if (m) {
+        const code = Number(m[1]);
+        throw new AgreementError(`${ERROR_CODES[code] ?? "ContractError"} (#${code})`, code);
+      }
+      throw new Error(sim.error); // treated as a network/RPC problem
+    }
+    if (!sim.result) throw new Error("simulation returned no result");
+    return parseAccess(scValToNative(sim.result.retval));
+  };
+}

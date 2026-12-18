@@ -3,3 +3,5 @@ target/
 .env*
 *.b64
 node_modules/
+sdk/dist/
+sdk/dist-test/

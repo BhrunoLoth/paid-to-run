@@ -25,7 +25,7 @@ Payment platforms move money. They don't make the software, the delivery and the
 |---|---|
 | Agreement contract (propose, accept, pay, deliver, access) | done, 10 unit tests |
 | Testnet deploy script from scratch (`scripts/deploy-testnet.sh`) | done, first run pending |
-| TypeScript SDK (`access(module)` with cache and offline rule) | planned |
+| TypeScript SDK (`access(module)`, `canWrite`, cache, offline rule) + `paid-to-run status` CLI | done, 6 unit tests; live check against testnet pending |
 | Demo app (a small product configurator with two modules) | planned |
 | Fleet of agreements on one shared executable (CAP-85) + freeze on settlement | planned |
 | Testnet deployment with contract IDs and transactions | planned |
@@ -39,6 +39,21 @@ cargo test                       # unit tests
 stellar contract build           # builds target/wasm32v1-none/release/agreement.wasm
 ./scripts/deploy-testnet.sh      # fresh accounts, demo token and one agreement on testnet
 ```
+
+SDK (Node 22.12+):
+
+```bash
+cd sdk && npm install && npm test
+node dist/cli.js status <AGREEMENT_ID> inventory reports --network testnet
+```
+
+```ts
+import { PaidToRun } from "paid-to-run-sdk";
+const ptr = new PaidToRun({ contractId, network: "testnet" });
+if (!(await ptr.canWrite("inventory"))) showReadOnlyBanner(); // reads and exports keep working
+```
+
+Offline rule: if the chain can't be reached, the SDK keeps the last answer for 72 hours, then reports `grace` (a warning). A network problem never locks anyone out.
 
 The deploy script uses a demo dollar token (`PTRUSD`) that it issues itself, so it runs without faucets or captchas. Any Stellar asset contract works as the agreement's token, including Circle's testnet USDC.
 
