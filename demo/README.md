@@ -14,7 +14,7 @@ It's a static site: no backend, no server keys.
 
 ```bash
 cd demo
-npm install
+npm ci
 npm run dev          # http://localhost:5173 (testnet)
 npm run build        # static files in dist/, relative paths: host them anywhere
 npx vite preview     # serve dist/ locally

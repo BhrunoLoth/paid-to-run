@@ -1,6 +1,6 @@
 # Reviews and what changed
 
-The agreement contract went through three adversarial reviews during the hackathon. **They were AI-assisted reviews** (separate Claude agents asked to break the contract and prove each finding with a failing test), **not a professional security audit.** Each finding below links to the test that now covers it, in [`contracts/agreement/src/test.rs`](contracts/agreement/src/test.rs). Run `cargo test` to check them all.
+The agreement contract went through four adversarial reviews during the hackathon. **They were AI-assisted reviews** (separate Claude agents asked to break the contract and prove each finding with a failing test), **not a professional security audit.** Each finding below links to the test that now covers it, in [`contracts/agreement/src/test.rs`](contracts/agreement/src/test.rs). Run `cargo test` to check them all.
 
 No review found a way to steal funds, pay twice, or move money without the right signature.
 
@@ -35,9 +35,21 @@ No review found a way to steal funds, pay twice, or move money without the right
 | High | One side's account refusing a transfer (frozen, no trustline) made the other side's payout revert too | Failed payouts are recorded and sent later with `withdraw` | `a_blocked_vendor_cannot_trap_the_clients_half`, `an_owed_payout_can_be_withdrawn_later` |
 | Test gap | Balance invariant, negative auth per function | Added | `the_contract_always_holds_exactly_what_it_owes`, `only_the_right_party_signs_each_step` |
 
+## Review 4 (commit 1b2d6cb, fixed in 6fb6fcd)
+
+| Severity | Finding | Fix | Test |
+|---|---|---|---|
+| High | Work delivered late could still restrict an unpaid module, so the vendor's own delay could lock the client out | Only work delivered on time can restrict; late work never brings the restriction back | `late_work_never_restricts_the_client` |
+| High | Paying after the grace period opened a fresh review window, so a late payer could dispute and walk away with half | The review counts the deposit as made by the end of grace at the latest | `paying_late_does_not_reopen_the_review`, `paying_inside_grace_keeps_the_full_review` |
+| Medium | A split forced by an unresolved dispute lifted the restriction: disputing anything bought an active module for half the price | A forced split keeps the module read-only (`split_by_timeout`); a split both sides sign lifts it | `a_split_both_sign_lifts_the_restriction_a_forced_one_does_not` |
+| Medium | After an issuer clawback, a payout could close the milestone with a claim nothing backs | The payout fails with `Underfunded` instead | `money_clawed_back_is_never_recorded_as_owed` |
+| Low | Terms whose payment deadline and grace had already passed could still be accepted | `accept` fails with `TermsExpired` | `expired_terms_cannot_be_accepted` |
+| Test gap | Self-deposit, double payout after a settle | Added | `the_contract_cannot_deposit_to_itself`, `a_closed_milestone_never_pays_twice` |
+
 ## Accepted as designed
 
-- After a split or a refund, the milestone no longer restricts the module (`Active`, never `Perpetual`).
+- A split both sides sign lifts the restriction (`Active`, or `Perpetual` only when the module is paid in full). A split forced after 30 days of dispute keeps it `ReadOnly`; exporting data always works.
+- A refund only exists when the vendor missed the delivery deadline, and late work never restricts, so a refunded milestone leaves the module `Active`.
 - After a dispute over late work runs 30 days without a deal, the client can still refund, but anyone can also close it half-and-half first. The client had the whole period to refund.
 - An agreement the client never accepted governs nothing (`Active`).
 - Reading `access` doesn't extend the agreement's life on chain; every state change does, and anyone can call `bump`.
