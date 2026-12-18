@@ -164,6 +164,8 @@ pub enum Error {
     TermsMismatch = 14,
     /// The review window is over.
     TooLate = 15,
+    /// Nothing is waiting to be withdrawn for this address.
+    NothingOwed = 16,
 }
 
 /// Keep the agreement alive for months without anyone touching it.
@@ -190,6 +192,9 @@ enum Key {
     Parties,
     Milestones,
     Accepted,
+    /// Payouts that couldn't be sent (frozen account, missing trustline),
+    /// waiting for `withdraw`.
+    Owed(Address),
 }
 
 #[contractevent(topics = ["proposed"])]
@@ -257,6 +262,21 @@ pub struct Extended {
     #[topic]
     pub index: u32,
     pub due: u64,
+}
+
+/// A payout couldn't be sent and waits for `withdraw`.
+#[contractevent(topics = ["owed"])]
+pub struct Owed {
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["withdrawn"])]
+pub struct Withdrawn {
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
 }
 
 #[contractevent(topics = ["completed"])]
@@ -524,11 +544,7 @@ impl Agreement {
         m.refunded = true;
         ms.set(index, m);
         Self::save(&env, &ms);
-        token::Client::new(&env, &parties.token).transfer(
-            &env.current_contract_address(),
-            &parties.client,
-            &amount,
-        );
+        Self::pay_out(&env, &parties.token, &parties.client, amount);
         Refunded { index, amount }.publish(&env);
         Self::maybe_settled(&env, &ms);
         Ok(())
@@ -617,6 +633,30 @@ impl Agreement {
         Ok(out)
     }
 
+    /// Sends `to` a payout that couldn't be delivered earlier. Anyone may
+    /// call it; the money only ever goes to `to`.
+    pub fn withdraw(env: Env, to: Address) -> Result<i128, Error> {
+        let key = Key::Owed(to.clone());
+        let amount: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        if amount == 0 {
+            return Err(Error::NothingOwed);
+        }
+        env.storage().instance().remove(&key);
+        bump(&env);
+        token::Client::new(&env, &Self::parties(env.clone()).token).transfer(
+            &env.current_contract_address(),
+            &to,
+            &amount,
+        );
+        Withdrawn { to, amount }.publish(&env);
+        Ok(amount)
+    }
+
+    /// What is waiting for `to` to withdraw.
+    pub fn owed(env: Env, to: Address) -> i128 {
+        env.storage().instance().get(&Key::Owed(to)).unwrap_or(0)
+    }
+
     /// Anyone may keep the agreement from being archived.
     pub fn bump(env: Env) {
         bump(&env);
@@ -659,11 +699,7 @@ impl Agreement {
         m.paid = amount;
         ms.set(index, m);
         Self::save(env, &ms);
-        token::Client::new(env, &parties.token).transfer(
-            &env.current_contract_address(),
-            &parties.vendor,
-            &amount,
-        );
+        Self::pay_out(env, &parties.token, &parties.vendor, amount);
         Released {
             index,
             amount,
@@ -696,14 +732,8 @@ impl Agreement {
         m.paid = to_vendor;
         ms.set(index, m);
         Self::save(env, &ms);
-        let tc = token::Client::new(env, &parties.token);
-        let me = env.current_contract_address();
-        if to_vendor > 0 {
-            tc.transfer(&me, &parties.vendor, &to_vendor);
-        }
-        if to_client > 0 {
-            tc.transfer(&me, &parties.client, &to_client);
-        }
+        Self::pay_out(env, &parties.token, &parties.vendor, to_vendor);
+        Self::pay_out(env, &parties.token, &parties.client, to_client);
         Resolved {
             index,
             to_vendor,
@@ -712,6 +742,30 @@ impl Agreement {
         .publish(env);
         Self::maybe_settled(env, &ms);
         Ok(())
+    }
+
+    /// Pays `to` now if the token lets it, otherwise keeps it for
+    /// `withdraw`. One side can't block the other's payout (a missing
+    /// trustline, a frozen account) by making the whole call fail.
+    fn pay_out(env: &Env, token: &Address, to: &Address, amount: i128) {
+        if amount <= 0 {
+            return;
+        }
+        let sent = token::Client::new(env, token).try_transfer(
+            &env.current_contract_address(),
+            to,
+            &amount,
+        );
+        if !matches!(sent, Ok(Ok(()))) {
+            let key = Key::Owed(to.clone());
+            let before: i128 = env.storage().instance().get(&key).unwrap_or(0);
+            env.storage().instance().set(&key, &(before + amount));
+            Owed {
+                to: to.clone(),
+                amount,
+            }
+            .publish(env);
+        }
     }
 
     fn maybe_settled(env: &Env, ms: &Vec<Milestone>) {

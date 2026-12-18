@@ -818,3 +818,159 @@ fn a_token_that_takes_a_fee_is_refused_and_nothing_moves() {
     assert_eq!(tc.balance(&client), 1_000); // rolled back
     assert_eq!(a.milestones().get(0).unwrap().deposited_at, 0);
 }
+
+// ---------- payouts: one side can't block the other's money ----------
+
+mod block_token {
+    use soroban_sdk::{contract, contractimpl, Address, Env, Map};
+
+    /// A token whose transfers to a "blocked" address fail, like a frozen
+    /// account or a removed trustline.
+    #[contract]
+    pub struct BlockToken;
+
+    #[contractimpl]
+    impl BlockToken {
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            let b = Self::all(&env);
+            Self::put(&env, b, to, amount);
+        }
+        pub fn block(env: Env, who: Address, on: bool) {
+            env.storage().instance().set(&who, &on);
+        }
+        pub fn balance(env: Env, id: Address) -> i128 {
+            Self::all(&env).get(id).unwrap_or(0)
+        }
+        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            let blocked: bool = env.storage().instance().get(&to).unwrap_or(false);
+            assert!(!blocked, "blocked");
+            let mut b = Self::all(&env);
+            let fb = b.get(from.clone()).unwrap_or(0);
+            assert!(fb >= amount, "insufficient");
+            b.set(from, fb - amount);
+            Self::put(&env, b, to, amount);
+        }
+        fn put(env: &Env, mut b: Map<Address, i128>, to: Address, amount: i128) {
+            b.set(to.clone(), b.get(to).unwrap_or(0) + amount);
+            env.storage().instance().set(&0u32, &b);
+        }
+        fn all(env: &Env) -> Map<Address, i128> {
+            env.storage().instance().get(&0u32).unwrap_or(Map::new(env))
+        }
+    }
+}
+
+struct Blocky<'a> {
+    env: Env,
+    vendor: Address,
+    client: Address,
+    tok: block_token::BlockTokenClient<'a>,
+    a: AgreementClient<'a>,
+}
+
+/// One milestone of an odd amount (301), paid in a token that can block.
+fn blocky<'a>() -> Blocky<'a> {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let tok_id = env.register(block_token::BlockToken, ());
+    let tok = block_token::BlockTokenClient::new(&env, &tok_id);
+    tok.mint(&client, &1_000);
+    let t = vec![
+        &env,
+        MilestoneTerms {
+            module: inv(),
+            amount: 301,
+            due: 10 * DAY,
+            grace: 5 * DAY,
+            deliver_by: 20 * DAY,
+            review: 3 * DAY,
+        },
+    ];
+    let id = env.register(
+        Agreement,
+        (vendor.clone(), client.clone(), tok_id.clone(), t),
+    );
+    let a = AgreementClient::new(&env, &id);
+    a.accept(&tok_id, &301);
+    Blocky {
+        env,
+        vendor,
+        client,
+        tok,
+        a,
+    }
+}
+
+#[test]
+fn a_blocked_vendor_cannot_trap_the_clients_half() {
+    let b = blocky();
+    b.a.deposit(&b.client, &0);
+    b.a.deliver(&0, &BytesN::from_array(&b.env, &[1; 32]));
+    b.a.dispute(&0);
+    b.tok.block(&b.vendor, &true); // the vendor makes payouts to itself fail
+    b.env.ledger().set_timestamp(31 * DAY);
+    b.a.release(&0); // still closes: the split goes through
+    assert_eq!(b.tok.balance(&b.client), 1_000 - 301 + 151); // odd unit to the client
+    assert_eq!(b.a.owed(&b.vendor), 150);
+    assert_eq!(b.tok.balance(&b.a.address), 150);
+    // While still blocked, withdrawing fails and keeps the claim.
+    assert!(b.a.try_withdraw(&b.vendor).is_err());
+    assert_eq!(b.a.owed(&b.vendor), 150);
+    b.tok.block(&b.vendor, &false);
+    b.a.withdraw(&b.vendor);
+    assert_eq!(b.tok.balance(&b.vendor), 150);
+    assert_eq!(b.tok.balance(&b.a.address), 0);
+}
+
+#[test]
+fn an_owed_payout_can_be_withdrawn_later() {
+    let b = blocky();
+    b.a.deposit(&b.client, &0);
+    b.env.ledger().set_timestamp(21 * DAY);
+    b.tok.block(&b.client, &true);
+    b.a.refund(&0); // the client's own account refuses it for now
+    assert!(b.a.milestones().get(0).unwrap().refunded);
+    assert_eq!(b.a.owed(&b.client), 301);
+    b.tok.block(&b.client, &false);
+    assert_eq!(b.a.withdraw(&b.client), 301);
+    assert_eq!(b.tok.balance(&b.client), 1_000);
+    assert_eq!(b.a.owed(&b.client), 0);
+    assert_eq!(b.a.try_withdraw(&b.client), Err(Ok(Error::NothingOwed)));
+}
+
+#[test]
+fn the_contract_always_holds_exactly_what_it_owes() {
+    // Balance invariant: open deposits + owed payouts = contract balance.
+    let s = setup();
+    let check = |s: &Setup| {
+        let open: i128 = s
+            .agreement
+            .milestones()
+            .iter()
+            .filter(|m| m.deposited_at != 0 && !m.released && !m.refunded)
+            .map(|m| m.terms.amount)
+            .sum();
+        let owed = s.agreement.owed(&s.vendor) + s.agreement.owed(&s.client);
+        assert_eq!(s.contract_balance(), open + owed);
+    };
+    check(&s);
+    s.agreement.deposit(&s.client, &0);
+    check(&s);
+    s.agreement.deposit(&s.client, &1);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.deliver(&1, &s.hash(2));
+    s.agreement.dispute(&1);
+    check(&s);
+    s.agreement.approve(&0, &s.hash(1));
+    check(&s);
+    s.agreement.settle(&1, &123);
+    check(&s);
+    assert_eq!(
+        s.token.balance(&s.vendor) + s.token.balance(&s.client),
+        1_000
+    );
+}
