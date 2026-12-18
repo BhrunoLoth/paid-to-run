@@ -1,0 +1,17 @@
+{
+  "network": "testnet",
+  "case": "Valhalla congress job: stage 0 delivered and paid, stage 1 delivered but never paid",
+  "deployed_at": 1797552957,
+  "agreement": "CCJKLDAK2NLBQVKYVQGAYLEOEZAMW556HR5DKMQUSFZKO7XYQ2IXCMYG",
+  "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "token_note": "Circle test USDC (USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)",
+  "vendor": "GCJ7QURK2XHIWEPUXLRCNI24SOKF4E7J7SV6FN6MJ27DECYIMZ3H6KV7",
+  "client": "GC6I3W2ENGQEGG2RSTC57SKV5SZSSSGQ3QBFW7VRCN3CK63GS4GCKB4H",
+  "wasm_sha256": "d6f0240ec90ec5d9693cf5d6d2ff51257e94c1302a5bbb708f8d7a8b320d24fa",
+  "milestones": [
+    {"index": 0, "module": "stream", "amount_usdc": "4", "deliverable_sha256": "3386a4d59da6ce48efd0bf5f49f47a20c6f3e5eaf75742a803cff0ec4c1c53c7"},
+    {"index": 1, "module": "support", "amount_usdc": "3"}
+  ],
+  "tx": {"deploy": "3ef16e3672fb890bc1e0dd8b6c961a97868d50f629242203cf43d67502f0b3b6", "accept": "0207393e27c7cdbaf703c5d98c561967a26d00d38e9a31f1b35374cfb5c30dbd", "deliver_0": "a22b757fec77c52e06ea99ca414e826f9ccfc1c793e86c8a234c85a18c4f9c95", "pay_0": "6aabbe42e1e2f3e380175d846c6cd9c789626f13cd257523e9223cf48740a74e"},
+  "access_at_deploy": {"stream": {"state":"Active","until":0}, "support": {"state":"ReadOnly","until":0}}
+}

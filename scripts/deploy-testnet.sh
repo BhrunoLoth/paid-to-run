@@ -20,7 +20,17 @@ CODE=PTRUSD
 cd "$(dirname "$0")/.."
 
 log() { printf '\n== %s\n' "$*"; }
-st() { stellar "$@" --network "$NET" 2>/dev/null | tail -n 1 | tr -d '"'; }
+# Runs stellar with --network placed before any "--" (after it, flags would
+# be read as contract arguments) and prints the last line of output.
+st() {
+  local args=() seen=0 x
+  for x in "$@"; do
+    if [[ $x == -- && $seen == 0 ]]; then args+=(--network "$NET" --); seen=1
+    else args+=("$x"); fi
+  done
+  [[ $seen == 0 ]] && args+=(--network "$NET")
+  stellar "${args[@]}" 2>/dev/null | tail -n 1 | tr -d '"'
+}
 
 ensure_key() {
   if stellar keys address "$1" >/dev/null 2>&1; then
@@ -42,7 +52,9 @@ ASSET="$CODE:$ISSUER"
 stellar contract asset deploy --asset "$ASSET" --source ptr-issuer --network "$NET" >/dev/null 2>&1 || true
 TOKEN=$(st contract id asset --asset "$ASSET")
 echo "token $TOKEN"
-stellar tx new change-trust --source ptr-client --line "$ASSET" --network "$NET" >/dev/null 2>&1 || true
+for who in ptr-client ptr-vendor; do  # the vendor needs a trustline to be paid
+  stellar tx new change-trust --source "$who" --line "$ASSET" --network "$NET" >/dev/null 2>&1 || true
+done
 stellar contract invoke --id "$TOKEN" --source ptr-issuer --network "$NET" -- \
   mint --to "$CLIENT" --amount 10000000000 >/dev/null
 echo "minted 1000 $CODE to client"
@@ -72,6 +84,7 @@ for m in inventory reports; do
   echo "$m: $(st contract invoke --id "$AGREEMENT" --source ptr-client -- access --module $m)"
 done
 
+mkdir -p deployments
 cat > deployments/testnet.json <<JSON
 {
   "network": "testnet",
