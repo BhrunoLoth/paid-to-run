@@ -137,7 +137,9 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
       reviewEnd
         ? v.now < reviewEnd && !m.released && !m.refunded
           ? `${cd(reviewEnd)} left`
-          : `Ended ${when(reviewEnd)}`
+          : v.now < reviewEnd
+            ? "Closed early"
+            : `Ended ${when(reviewEnd)}`
         : `${fmtDuration(t.review)}, not started`,
     ),
     field("Dispute", m.disputedAt ? `<span class="bad">Opened ${when(m.disputedAt)}</span>` : `<span class="muted">None</span>`),

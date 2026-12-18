@@ -345,8 +345,15 @@ export class TestnetChain implements Chain {
       const auth = await Promise.all(
         (ok.result?.auth ?? []).map((entry) => {
           const creds = entry.credentials;
-          if (creds.type !== "sorobanCredentialsAddress") return entry;
-          const who = Address.fromScAddress(creds.address.address).toString();
+          // Testnet RPC returns address credentials as V2 (`addressV2`); accept both.
+          const addr =
+            creds.type === "sorobanCredentialsAddress"
+              ? creds.address
+              : creds.type === "sorobanCredentialsAddressV2"
+                ? creds.addressV2
+                : null;
+          if (!addr) return entry;
+          const who = Address.fromScAddress(addr.address).toString();
           const kp = cosigners.find((k) => k.publicKey() === who);
           return kp ? authorizeEntry(entry, kp, validUntil, NETWORK.passphrase) : entry;
         }),
