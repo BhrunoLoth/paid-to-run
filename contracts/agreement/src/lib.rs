@@ -8,7 +8,8 @@
 //! - **The client is protected.** Payment is a deposit into this contract, not
 //!   a transfer to the vendor. The vendor gets it when the client approves the
 //!   exact delivery they reviewed, or when the review window ends without the
-//!   client disputing it. If nothing is delivered by the delivery deadline,
+//!   client disputing it. A dispute can't last forever: if the two sides
+//!   don't agree within 30 days, the deposit is split in half. If nothing is delivered by the delivery deadline,
 //!   the client takes the deposit back. The terms can't change after the
 //!   client accepts: this contract has no function that replaces its own code
 //!   (see stellar/discussions #2092).
@@ -21,7 +22,7 @@
 //! | one not deposited, before its due date          | `Active`      |
 //! | one not deposited, past due, inside grace       | `Grace`       |
 //! | one not deposited, grace period over            | `ReadOnly`    |
-//! | every one released to the vendor                | `Perpetual`   |
+//! | every one paid to the vendor in full            | `Perpetual`   |
 //!
 //! `ReadOnly` never means "delete" or "lock out": the client always keeps
 //! reading and exporting their own data.
@@ -35,7 +36,8 @@
 //! ```text
 //! deposit ─┬─ deliver ─┬─ approve(hash) ───────────────► released
 //!          │           ├─ review window ends in silence ► released (anyone calls release)
-//!          │           └─ dispute ── approve / settle ──► released (split by both sides)
+//!          │           └─ dispute ─┬─ approve / settle ─► released (split as both sign)
+//!          │                       └─ 30 days, no deal ─► released half to each side
 //!          └─ nothing delivered by deliver_by ─ refund ─► refunded
 //! a late delivery: the client may refund it during its review window,
 //! after that silence releases it like any other delivery.
@@ -82,10 +84,12 @@ pub struct Milestone {
     /// Something was delivered by `deliver_by`. Never goes back to false, so
     /// a later fix doesn't turn on-time work into late work.
     pub on_time: bool,
-    /// The client contested the latest delivery inside its review window.
-    /// Silence can no longer release the deposit; only `approve` or a
-    /// `settle` signed by both sides can. A new delivery clears it.
-    pub disputed: bool,
+    /// When the client contested a delivery inside its review window (0 if
+    /// never). Silence no longer releases the deposit, and a new delivery
+    /// doesn't undo the dispute: the client approves the fix by its hash,
+    /// both sides `settle`, or after `DISPUTE_PERIOD` the deposit is split
+    /// in half.
+    pub disputed_at: u64,
     pub released: bool,
     pub refunded: bool,
     /// What went to the vendor when the milestone closed.
@@ -170,6 +174,10 @@ const MAX_MILESTONES: u32 = 32;
 const DAY_SECS: u64 = 86_400;
 const MAX_REVIEW: u64 = 90 * DAY_SECS;
 const MAX_GRACE: u64 = 365 * DAY_SECS;
+/// Short enough for a live demo, long enough to send a dispute.
+const MIN_REVIEW: u64 = 60;
+/// How long a dispute may stay open before the deposit is split in half.
+const DISPUTE_PERIOD: u64 = 30 * DAY_SECS;
 
 fn bump(env: &Env) {
     env.storage()
@@ -251,8 +259,8 @@ pub struct Extended {
     pub due: u64,
 }
 
-#[contractevent(topics = ["settled"])]
-pub struct Settled {
+#[contractevent(topics = ["completed"])]
+pub struct Completed {
     /// Total that went to the vendor over the whole agreement.
     pub paid: i128,
 }
@@ -281,7 +289,7 @@ impl Agreement {
             if t.amount <= 0
                 || t.due <= now
                 || t.deliver_by <= now
-                || t.review == 0
+                || t.review < MIN_REVIEW
                 || t.review > MAX_REVIEW
                 || t.grace > MAX_GRACE
             {
@@ -294,7 +302,7 @@ impl Agreement {
                 delivered_at: 0,
                 deliverable: None,
                 on_time: false,
-                disputed: false,
+                disputed_at: 0,
                 released: false,
                 refunded: false,
                 paid: 0,
@@ -389,10 +397,13 @@ impl Agreement {
         Ok(())
     }
 
-    /// The vendor records the hash of what was delivered. A newer delivery
-    /// replaces the older one, opens a new review window and clears a
-    /// dispute, until the milestone is closed.
+    /// The vendor records the hash of what was delivered, once the client
+    /// has accepted the terms. A newer delivery replaces the older one and
+    /// opens a new review window, until the milestone is closed.
     pub fn deliver(env: Env, index: u32, hash: BytesN<32>) -> Result<(), Error> {
+        if !Self::accepted(env.clone()) {
+            return Err(Error::NotAccepted);
+        }
         let parties = Self::parties(env.clone());
         parties.vendor.require_auth();
         let mut ms = Self::milestones(env.clone());
@@ -406,7 +417,6 @@ impl Agreement {
         }
         m.deliverable = Some(hash.clone());
         m.delivered_at = now;
-        m.disputed = false;
         let on_time = m.on_time;
         ms.set(index, m);
         Self::save(&env, &ms);
@@ -432,7 +442,8 @@ impl Agreement {
 
     /// The client contests the latest delivery inside its review window.
     /// The deposit stays in the contract until the client approves a
-    /// delivery or both sides sign a `settle`.
+    /// delivery, both sides sign a `settle`, or `DISPUTE_PERIOD` passes and
+    /// `release` splits it in half.
     pub fn dispute(env: Env, index: u32) -> Result<(), Error> {
         Self::parties(env.clone()).client.require_auth();
         let mut ms = Self::milestones(env.clone());
@@ -444,13 +455,14 @@ impl Agreement {
             return Err(Error::NotDeposited);
         }
         let hash = m.deliverable.clone().ok_or(Error::NotDelivered)?;
-        if m.disputed {
+        if m.disputed_at != 0 {
             return Err(Error::Disputed);
         }
-        if env.ledger().timestamp() >= m.review_ends() {
+        let now = env.ledger().timestamp();
+        if now >= m.review_ends() {
             return Err(Error::TooLate);
         }
-        m.disputed = true;
+        m.disputed_at = now.max(1);
         ms.set(index, m);
         Self::save(&env, &ms);
         Disputed { index, hash }.publish(&env);
@@ -463,50 +475,22 @@ impl Agreement {
         let parties = Self::parties(env.clone());
         parties.vendor.require_auth();
         parties.client.require_auth();
-        let mut ms = Self::milestones(env.clone());
-        let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
-        if m.closed() {
-            return Err(Error::Closed);
-        }
-        if m.deposited_at == 0 {
-            return Err(Error::NotDeposited);
-        }
-        let amount = m.terms.amount;
-        if to_vendor < 0 || to_vendor > amount {
-            return Err(Error::InvalidTerms);
-        }
-        let to_client = amount - to_vendor;
-        m.released = true;
-        m.paid = to_vendor;
-        ms.set(index, m);
-        Self::save(&env, &ms);
-        let tc = token::Client::new(&env, &parties.token);
-        let me = env.current_contract_address();
-        if to_vendor > 0 {
-            tc.transfer(&me, &parties.vendor, &to_vendor);
-        }
-        if to_client > 0 {
-            tc.transfer(&me, &parties.client, &to_client);
-        }
-        Resolved {
-            index,
-            to_vendor,
-            to_client,
-        }
-        .publish(&env);
-        Self::maybe_settled(&env, &ms);
-        Ok(())
+        Self::split(&env, index, Some(to_vendor))
     }
 
     /// Anyone may release a deposit once the review window after a delivery
-    /// has passed without approval or dispute: silence is approval.
+    /// has passed without approval or dispute: silence is approval. A
+    /// dispute left without a deal for `DISPUTE_PERIOD` is split in half.
     pub fn release(env: Env, index: u32) -> Result<(), Error> {
         let m = Self::milestone(&env, index)?;
         if m.delivered_at == 0 {
             return Err(Error::NotDelivered);
         }
-        if m.disputed {
-            return Err(Error::Disputed);
+        if m.disputed_at != 0 {
+            if env.ledger().timestamp() < m.disputed_at.saturating_add(DISPUTE_PERIOD) {
+                return Err(Error::Disputed);
+            }
+            return Self::split(&env, index, None);
         }
         if env.ledger().timestamp() < m.review_ends() {
             return Err(Error::TooEarly);
@@ -532,7 +516,7 @@ impl Agreement {
         if now <= m.terms.deliver_by {
             return Err(Error::TooEarly);
         }
-        let late_still_open = m.disputed || now < m.review_ends();
+        let late_still_open = m.disputed_at != 0 || now < m.review_ends();
         if m.on_time || (m.delivered_at != 0 && !late_still_open) {
             return Err(Error::AlreadyDelivered);
         }
@@ -556,8 +540,11 @@ impl Agreement {
         Self::parties(env.clone()).vendor.require_auth();
         let mut ms = Self::milestones(env.clone());
         let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
-        if m.closed() || m.deposited_at != 0 {
+        if m.closed() {
             return Err(Error::Closed);
+        }
+        if m.deposited_at != 0 {
+            return Err(Error::AlreadyPaid);
         }
         if new_due <= m.terms.due {
             return Err(Error::InvalidTerms);
@@ -588,7 +575,7 @@ impl Agreement {
         if ms
             .iter()
             .filter(|m| m.terms.module == module)
-            .all(|m| m.released)
+            .all(|m| m.released && m.paid == m.terms.amount)
         {
             return Ok(AccessInfo {
                 state: Access::Perpetual,
@@ -687,10 +674,50 @@ impl Agreement {
         Ok(())
     }
 
+    /// Closes a deposited milestone, sending `to_vendor` to the vendor and
+    /// the rest to the client (half each when `None`).
+    fn split(env: &Env, index: u32, to_vendor: Option<i128>) -> Result<(), Error> {
+        let parties = Self::parties(env.clone());
+        let mut ms = Self::milestones(env.clone());
+        let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
+        if m.closed() {
+            return Err(Error::Closed);
+        }
+        if m.deposited_at == 0 {
+            return Err(Error::NotDeposited);
+        }
+        let amount = m.terms.amount;
+        let to_vendor = to_vendor.unwrap_or(amount / 2);
+        if to_vendor < 0 || to_vendor > amount {
+            return Err(Error::InvalidTerms);
+        }
+        let to_client = amount - to_vendor;
+        m.released = true;
+        m.paid = to_vendor;
+        ms.set(index, m);
+        Self::save(env, &ms);
+        let tc = token::Client::new(env, &parties.token);
+        let me = env.current_contract_address();
+        if to_vendor > 0 {
+            tc.transfer(&me, &parties.vendor, &to_vendor);
+        }
+        if to_client > 0 {
+            tc.transfer(&me, &parties.client, &to_client);
+        }
+        Resolved {
+            index,
+            to_vendor,
+            to_client,
+        }
+        .publish(env);
+        Self::maybe_settled(env, &ms);
+        Ok(())
+    }
+
     fn maybe_settled(env: &Env, ms: &Vec<Milestone>) {
         if ms.iter().all(|m| m.closed()) {
             let paid = ms.iter().map(|m| m.paid).sum();
-            Settled { paid }.publish(env);
+            Completed { paid }.publish(env);
         }
     }
 }

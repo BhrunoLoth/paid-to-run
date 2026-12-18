@@ -16,8 +16,8 @@ log "Vendor proposes"
 NOW=$(date +%s)
 DUE=$((NOW + 60)); GRACE=60
 deploy_agreement "$(cat <<JSON
-[{"module":"stream","amount":"40000000","due":$DUE,"grace":$GRACE,"deliver_by":$((NOW + 86400)),"review":30},
- {"module":"support","amount":"30000000","due":$DUE,"grace":$GRACE,"deliver_by":$((NOW + 86400)),"review":30}]
+[{"module":"stream","amount":"40000000","due":$DUE,"grace":$GRACE,"deliver_by":$((NOW + 86400)),"review":60},
+ {"module":"support","amount":"30000000","due":$DUE,"grace":$GRACE,"deliver_by":$((NOW + 86400)),"review":60}]
 JSON
 )"
 

@@ -2,7 +2,7 @@
 
 **A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment.
 
-- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back.
+- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute can't drag on: without a deal in 30 days, the deposit is split in half.
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work.
 - **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
@@ -12,7 +12,7 @@
 | Not deposited, before the due date | `Active` |
 | Not deposited, past due, inside the grace period | `Grace`: works, with a warning |
 | Not deposited, grace period over | `ReadOnly`: read and export still work, nothing is deleted |
-| Every milestone of the module released to the vendor | `Perpetual`: the module is the client's for good |
+| Every milestone of the module paid to the vendor in full | `Perpetual`: the module is the client's for good |
 
 > **Status:** work in progress for Stellar Hacks: Full Orbit (December 2026). The table under [Status](#status) says what is done, what is simulated and what is not protected, and it is kept true.
 
@@ -21,11 +21,12 @@ How one milestone moves:
 ```text
 deposit ─┬─ deliver ─┬─ client approves the hash ─────────► vendor paid
          │           ├─ review window ends, no dispute ────► vendor paid (anyone can trigger it)
-         │           └─ client disputes ─ approve / settle ─► vendor paid, or split as both sign
+         │           └─ client disputes ─┬─ approve / settle ─► vendor paid, or split as both sign
+         │                               └─ 30 days, no deal ──► half to each side
          └─ nothing delivered by the deadline ─ refund ────► client gets it back
 ```
 
-The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery.
+The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery. Sending a new delivery doesn't erase a dispute: the client approves the fix by its hash.
 
 ## Why this exists
 
@@ -47,7 +48,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, release, refund, extend, access | done, 40 unit tests |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, release, refund, extend, access | done, 41 unit tests, two independent reviews |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 7 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
@@ -83,11 +84,12 @@ Offline policy: the SDK keeps the last chain answer for 72 hours when the networ
 ## What it does not protect
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
-- **Disputes are frozen, not judged.** A dispute inside the review window stops silence from paying the vendor. The deposit then stays in the contract until the client approves a delivery or both sides sign a split (`settle`). Who is right is decided under the signed master agreement, not on chain.
+- **Disputes are not judged on chain.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, or both sides can sign any split (`settle`). With no deal after 30 days, anyone can close it with a half-and-half split, so neither side can sit on the money. Who was right is decided under the signed master agreement.
 - **A vendor who misses the delivery deadline loses the leverage for that milestone.** The client may refuse the late work and get the deposit back; the module stays `Active`.
 - **Refunds go to the client**, also when someone else made the deposit on the client's behalf.
+- **A milestone with no delivery recorded can be refunded after its deadline.** For a monthly fee on software already delivered, the vendor records the delivery hash as soon as the client accepts; otherwise the client could deposit and take it back.
 - **A delivery hash proves when something was delivered, not what it was worth.**
-- **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time.
+- **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time. Use a Stellar Asset Contract (such as USDC's): the contract trusts the token to pay out.
 - **The agreement must be kept alive.** Every state change extends its life on chain by about six months, and anyone can call `bump` to extend it. One left untouched for longer is archived (funds stay safe) and must be restored before it answers again.
 - **Deposits are held by the contract** until they are released or refunded. Only the rules above move them.
 

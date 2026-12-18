@@ -447,7 +447,7 @@ fn constructor_rejects_bad_terms() {
         due: 1,
         grace: 0,
         deliver_by: 1,
-        review: 1,
+        review: 60,
     };
     assert!(try_register(&env, &vendor, &client, vec![&env, one(1)]));
     assert!(!try_register(&env, &vendor, &client, vec![&env, one(0)]));
@@ -477,6 +477,12 @@ fn constructor_rejects_bad_terms() {
         &vendor,
         &client,
         with(&|t| t.review = 0)
+    ));
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.review = 59)
     ));
     assert!(!try_register(
         &env,
@@ -530,12 +536,16 @@ fn a_fix_sent_after_the_deadline_keeps_the_delivery_on_time() {
 }
 
 #[test]
-fn delivering_before_the_client_accepts_does_not_skip_the_review() {
-    // A2/p2b.
+fn nothing_is_delivered_before_the_client_accepts() {
+    // A2/p2b, second review #4: a delivery can't precede the agreement.
     let s = setup_unaccepted();
+    assert_eq!(
+        s.agreement.try_deliver(&0, &s.hash(7)),
+        Err(Ok(Error::NotAccepted))
+    );
+    s.agreement.accept(&s.token.address, &700);
     s.agreement.deliver(&0, &s.hash(7));
     s.at(10 * DAY);
-    s.agreement.accept(&s.token.address, &700);
     s.agreement.deposit(&s.client, &0);
     assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
     s.agreement.dispute(&0); // and the client can still object
@@ -579,8 +589,10 @@ fn refused_late_work_is_never_perpetual() {
 // ---------- dispute and settle: the client can break the silence ----------
 
 #[test]
-fn a_dispute_stops_silence_from_paying_the_vendor() {
-    // A3: a junk hash delivered on time no longer gets paid by default.
+fn a_dispute_stops_silence_and_ends_in_a_split_if_nobody_agrees() {
+    // A3: a junk hash delivered on time no longer gets paid in full by
+    // default. Second review #2: nor can either side hold the deposit
+    // hostage forever.
     let s = setup();
     s.agreement.deposit(&s.client, &0);
     s.agreement.deliver(&0, &s.hash(0));
@@ -588,11 +600,17 @@ fn a_dispute_stops_silence_from_paying_the_vendor() {
     s.agreement.dispute(&0);
     assert_eq!(s.env.auths()[0].0, s.client);
     assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::Disputed)));
-    s.at(100 * DAY);
+    s.at(32 * DAY - 1);
     assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
-    // On-time work can't be refunded either: the way out is to agree.
+    // On-time work can't be refunded: the way out is to agree, or wait.
     assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::AlreadyDelivered)));
-    assert_eq!(s.contract_balance(), 300);
+    s.at(32 * DAY);
+    s.agreement.release(&0); // anyone
+    assert_eq!(s.token.balance(&s.vendor), 150);
+    assert_eq!(s.token.balance(&s.client), 850);
+    assert_eq!(s.contract_balance(), 0);
+    // Half paid is not paid in full: the module never becomes perpetual.
+    assert_eq!(s.state(inv()), Access::Active);
 }
 
 #[test]
@@ -607,18 +625,25 @@ fn a_dispute_must_come_inside_the_review_window() {
 }
 
 #[test]
-fn a_new_delivery_answers_the_dispute_and_opens_a_new_review() {
+fn a_redelivery_does_not_erase_the_dispute() {
+    // Second review #1: resending (even the same hash) can't wipe out the
+    // client's objection. The client accepts a real fix by its hash.
     let s = setup();
     s.agreement.deposit(&s.client, &0);
     s.agreement.deliver(&0, &s.hash(1));
     s.agreement.dispute(&0);
     s.at(3 * DAY);
+    s.agreement.deliver(&0, &s.hash(1));
     s.agreement.deliver(&0, &s.hash(2)); // the fix
-    assert!(!s.agreement.milestones().get(0).unwrap().disputed);
-    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
-    s.at(6 * DAY);
-    s.agreement.release(&0);
+    s.at(10 * DAY);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(1)),
+        Err(Ok(Error::WrongDeliverable))
+    );
+    s.agreement.approve(&0, &s.hash(2));
     assert_eq!(s.token.balance(&s.vendor), 300);
+    assert_eq!(s.state(inv()), Access::Perpetual);
 }
 
 #[test]
@@ -638,7 +663,7 @@ fn a_disputed_late_delivery_can_still_be_refunded() {
     s.at(21 * DAY);
     s.agreement.deliver(&0, &s.hash(1)); // late
     s.agreement.dispute(&0);
-    s.at(50 * DAY); // long after its review window
+    s.at(30 * DAY); // long after its review window
     s.agreement.refund(&0);
     assert_eq!(s.token.balance(&s.client), 1_000);
 }
@@ -666,6 +691,17 @@ fn both_sides_settle_a_dispute_by_splitting_the_deposit() {
     let m = s.agreement.milestones().get(0).unwrap();
     assert!(m.released && m.paid == 200);
     assert_eq!(s.agreement.try_settle(&0, &0), Err(Ok(Error::Closed)));
+    assert_eq!(s.state(inv()), Access::Active);
+}
+
+#[test]
+fn a_full_refund_by_agreement_is_not_a_perpetual_license() {
+    // Second review #3.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.settle(&0, &0);
+    assert_eq!(s.token.balance(&s.client), 1_000);
+    assert_eq!(s.state(inv()), Access::Active);
 }
 
 #[test]
@@ -725,7 +761,7 @@ fn extend_only_touches_open_unpaid_milestones() {
     s.agreement.deposit(&s.client, &0);
     assert_eq!(
         s.agreement.try_extend(&0, &(30 * DAY)),
-        Err(Ok(Error::Closed))
+        Err(Ok(Error::AlreadyPaid))
     );
 }
 
