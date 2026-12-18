@@ -35,7 +35,12 @@ tx() {
     echo "$out" >&2; return 1; }
   local h
   h=$(txhash <<<"$out")
-  echo "${h:-unknown}"
+  if [[ -z $h ]]; then
+    echo "$out" >&2
+    echo "no transaction hash in the CLI output for: $*" >&2
+    return 1
+  fi
+  echo "$h"
 }
 
 # Read-only call (simulated, no transaction). Keeps the output as JSON (quotes

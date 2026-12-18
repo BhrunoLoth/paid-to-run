@@ -7,6 +7,10 @@ const netIdx = args.indexOf("--network");
 const network = (netIdx >= 0 ? args.splice(netIdx, 2)[1] : "testnet") as "testnet" | "mainnet";
 const [cmd, contractId, ...modules] = args;
 
+if (network !== "testnet" && network !== "mainnet") {
+  console.error(`unknown network "${network}": use testnet or mainnet`);
+  process.exit(2);
+}
 if (cmd !== "status" || !contractId || modules.length === 0) {
   console.error("usage: paid-to-run status <contractId> <module...> [--network testnet|mainnet]");
   process.exit(2);

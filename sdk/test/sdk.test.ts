@@ -93,3 +93,15 @@ test("offlinePolicy closed: read-only after the offline window or with no answer
   const never = new PaidToRun({ contractId: "C", reader: fake(["down"]).reader, offlinePolicy: "closed" });
   assert.equal((await never.access("inventory")).state, "readonly");
 });
+
+test("concurrent calls for one module share a single chain read", async () => {
+  const f = fake([{ state: "active", until: null }]);
+  const ptr = new PaidToRun({ contractId: "C", reader: f.reader });
+  const all = await Promise.all([ptr.access("inventory"), ptr.access("inventory"), ptr.canWrite("inventory")]);
+  assert.equal(f.calls(), 1);
+  assert.equal(all[2], true);
+});
+
+test("an unknown network is a configuration error", () => {
+  assert.throws(() => new PaidToRun({ contractId: "C", network: "futurenet" as "testnet" }), /unknown network/);
+});

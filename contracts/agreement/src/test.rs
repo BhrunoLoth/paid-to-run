@@ -4,7 +4,7 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{storage::Instance as _, Address as _, Ledger},
+    testutils::{storage::Instance as _, Address as _, IssuerFlags, Ledger},
     token::{StellarAssetClient, TokenClient},
     vec, Address, BytesN, Env, IntoVal, Symbol,
 };
@@ -145,7 +145,7 @@ fn modules_are_independent() {
 #[test]
 fn unaccepted_agreement_governs_nothing() {
     let s = setup_unaccepted();
-    s.at(1_000 * DAY);
+    s.at(16 * DAY);
     assert_eq!(s.state(inv()), Access::Active);
     assert_eq!(
         s.agreement.try_deposit(&s.client, &0),
@@ -428,7 +428,9 @@ fn state_changes_keep_the_agreement_alive() {
 }
 
 fn try_register(env: &Env, vendor: &Address, client: &Address, t: Vec<MilestoneTerms>) -> bool {
-    let token = Address::generate(env);
+    let token = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(Agreement, (vendor.clone(), client.clone(), token, t))
     }))
@@ -798,87 +800,60 @@ mod fee_token {
 }
 
 #[test]
-fn a_token_that_takes_a_fee_is_refused_and_nothing_moves() {
-    // M3/p8: the contract would hold less than it owes.
+fn only_stellar_asset_tokens_are_accepted() {
+    // M3/p8: a custom token (here one that keeps a 1% fee) could pay out
+    // less than the contract owes, or refuse one side. Only a Stellar Asset
+    // Contract is accepted; deposit still checks the amount received.
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(DAY);
     let vendor = Address::generate(&env);
     let client = Address::generate(&env);
-    let tok = env.register(fee_token::FeeToken, ());
-    let tc = fee_token::FeeTokenClient::new(&env, &tok);
-    tc.mint(&client, &1_000);
-    let id = env.register(
-        Agreement,
-        (vendor, client.clone(), tok.clone(), terms(&env)),
-    );
-    let a = AgreementClient::new(&env, &id);
-    a.accept(&tok, &700);
-    assert_eq!(a.try_deposit(&client, &0), Err(Ok(Error::TermsMismatch)));
-    assert_eq!(tc.balance(&client), 1_000); // rolled back
-    assert_eq!(a.milestones().get(0).unwrap().deposited_at, 0);
+    let fee = env.register(fee_token::FeeToken, ());
+    let t = terms(&env);
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            Agreement,
+            (vendor.clone(), client.clone(), fee.clone(), t.clone()),
+        )
+    }));
+    assert!(res.is_err());
+    let account = Address::generate(&env);
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            Agreement,
+            (vendor.clone(), client.clone(), account.clone(), t.clone()),
+        )
+    }));
+    assert!(res.is_err());
 }
 
 // ---------- payouts: one side can't block the other's money ----------
-
-mod block_token {
-    use soroban_sdk::{contract, contractimpl, Address, Env, Map};
-
-    /// A token whose transfers to a "blocked" address fail, like a frozen
-    /// account or a removed trustline.
-    #[contract]
-    pub struct BlockToken;
-
-    #[contractimpl]
-    impl BlockToken {
-        pub fn mint(env: Env, to: Address, amount: i128) {
-            let b = Self::all(&env);
-            Self::put(&env, b, to, amount);
-        }
-        pub fn block(env: Env, who: Address, on: bool) {
-            env.storage().instance().set(&who, &on);
-        }
-        pub fn balance(env: Env, id: Address) -> i128 {
-            Self::all(&env).get(id).unwrap_or(0)
-        }
-        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
-            from.require_auth();
-            let blocked: bool = env.storage().instance().get(&to).unwrap_or(false);
-            assert!(!blocked, "blocked");
-            let mut b = Self::all(&env);
-            let fb = b.get(from.clone()).unwrap_or(0);
-            assert!(fb >= amount, "insufficient");
-            b.set(from, fb - amount);
-            Self::put(&env, b, to, amount);
-        }
-        fn put(env: &Env, mut b: Map<Address, i128>, to: Address, amount: i128) {
-            b.set(to.clone(), b.get(to).unwrap_or(0) + amount);
-            env.storage().instance().set(&0u32, &b);
-        }
-        fn all(env: &Env) -> Map<Address, i128> {
-            env.storage().instance().get(&0u32).unwrap_or(Map::new(env))
-        }
-    }
-}
 
 struct Blocky<'a> {
     env: Env,
     vendor: Address,
     client: Address,
-    tok: block_token::BlockTokenClient<'a>,
+    tok: TokenClient<'a>,
+    sac: StellarAssetClient<'a>,
     a: AgreementClient<'a>,
 }
 
-/// One milestone of an odd amount (301), paid in a token that can block.
+/// One milestone of an odd amount (301), paid in a Stellar asset whose
+/// issuer can freeze an account.
 fn blocky<'a>() -> Blocky<'a> {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(DAY);
     let vendor = Address::generate(&env);
     let client = Address::generate(&env);
-    let tok_id = env.register(block_token::BlockToken, ());
-    let tok = block_token::BlockTokenClient::new(&env, &tok_id);
-    tok.mint(&client, &1_000);
+    // A real Stellar asset whose issuer can freeze balances (like USDC's).
+    let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    asset.issuer().set_flag(IssuerFlags::RevocableFlag);
+    let tok_id = asset.address();
+    let tok = TokenClient::new(&env, &tok_id);
+    let sac = StellarAssetClient::new(&env, &tok_id);
+    sac.mint(&client, &1_000);
     let t = vec![
         &env,
         MilestoneTerms {
@@ -901,6 +876,7 @@ fn blocky<'a>() -> Blocky<'a> {
         vendor,
         client,
         tok,
+        sac,
         a,
     }
 }
@@ -911,7 +887,7 @@ fn a_blocked_vendor_cannot_trap_the_clients_half() {
     b.a.deposit(&b.client, &0);
     b.a.deliver(&0, &BytesN::from_array(&b.env, &[1; 32]));
     b.a.dispute(&0);
-    b.tok.block(&b.vendor, &true); // the vendor makes payouts to itself fail
+    b.sac.set_authorized(&b.vendor, &false); // the vendor's balance is frozen
     b.env.ledger().set_timestamp(31 * DAY);
     b.a.release(&0); // still closes: the split goes through
     assert_eq!(b.tok.balance(&b.client), 1_000 - 301 + 151); // odd unit to the client
@@ -920,7 +896,7 @@ fn a_blocked_vendor_cannot_trap_the_clients_half() {
     // While still blocked, withdrawing fails and keeps the claim.
     assert!(b.a.try_withdraw(&b.vendor).is_err());
     assert_eq!(b.a.owed(&b.vendor), 150);
-    b.tok.block(&b.vendor, &false);
+    b.sac.set_authorized(&b.vendor, &true);
     b.a.withdraw(&b.vendor);
     assert_eq!(b.tok.balance(&b.vendor), 150);
     assert_eq!(b.tok.balance(&b.a.address), 0);
@@ -931,11 +907,11 @@ fn an_owed_payout_can_be_withdrawn_later() {
     let b = blocky();
     b.a.deposit(&b.client, &0);
     b.env.ledger().set_timestamp(21 * DAY);
-    b.tok.block(&b.client, &true);
+    b.sac.set_authorized(&b.client, &false);
     b.a.refund(&0); // the client's own account refuses it for now
     assert!(b.a.milestones().get(0).unwrap().refunded);
     assert_eq!(b.a.owed(&b.client), 301);
-    b.tok.block(&b.client, &false);
+    b.sac.set_authorized(&b.client, &true);
     assert_eq!(b.a.withdraw(&b.client), 301);
     assert_eq!(b.tok.balance(&b.client), 1_000);
     assert_eq!(b.a.owed(&b.client), 0);
@@ -973,4 +949,60 @@ fn the_contract_always_holds_exactly_what_it_owes() {
         s.token.balance(&s.vendor) + s.token.balance(&s.client),
         1_000
     );
+}
+
+#[test]
+fn a_vendor_who_never_delivers_cannot_restrict_the_module() {
+    // Debate 2, high: depositing late and refunding at once used to be the
+    // only way out. Now a missed delivery deadline lifts the restriction by
+    // itself, so the trick gains nothing.
+    let s = setup();
+    s.at(16 * DAY);
+    assert_eq!(s.state(inv()), Access::ReadOnly); // deadline (day 20) not passed
+    s.at(20 * DAY + 1);
+    assert_eq!(s.state(inv()), Access::Active);
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.refund(&0);
+    assert_eq!(s.state(inv()), Access::Active);
+    assert_eq!(s.token.balance(&s.client), 1_000);
+}
+
+#[test]
+fn a_recorded_delivery_keeps_the_module_restricted_until_paid() {
+    let s = setup();
+    s.agreement.deliver(&0, &s.hash(1));
+    s.at(100 * DAY);
+    assert_eq!(s.state(inv()), Access::ReadOnly);
+    assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::NotDeposited)));
+}
+
+fn stranger_cannot(f: impl FnOnce(&Setup)) {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.env.set_auths(&[]);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&s)));
+    assert!(r.is_err());
+}
+
+#[test]
+fn only_the_right_party_signs_each_step() {
+    stranger_cannot(|s| {
+        s.agreement.approve(&0, &s.hash(1));
+    });
+    stranger_cannot(|s| {
+        s.agreement.extend(&1, &(25 * DAY));
+    });
+    stranger_cannot(|s| {
+        s.agreement.deposit(&s.client, &1);
+    });
+    stranger_cannot(|s| {
+        s.agreement.settle(&0, &100);
+    });
+    let s = setup_unaccepted();
+    s.env.set_auths(&[]);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        s.agreement.accept(&s.token.address, &700);
+    }));
+    assert!(r.is_err());
 }

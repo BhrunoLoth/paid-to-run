@@ -91,6 +91,8 @@ export const ERROR_CODES: Record<number, string> = {
   13: "WrongDeliverable",
   14: "TermsMismatch",
   15: "TooLate",
+  16: "NothingOwed",
+  17: "UnsupportedToken",
 };
 
 export class PaidToRun {
@@ -100,9 +102,11 @@ export class PaidToRun {
   private readonly offlineMaxAgeMs: number;
   private readonly offlinePolicy: "open" | "closed";
   private readonly cache = new Map<string, { state: AccessState; until: number | null; at: number }>();
+  private readonly inFlight = new Map<string, Promise<AccessInfo>>();
 
   constructor(opts: PaidToRunOptions) {
     const net = DEFAULTS[opts.network ?? "testnet"];
+    if (!net) throw new Error(`unknown network "${opts.network}": use testnet or mainnet`);
     this.now = opts.now ?? Date.now;
     this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
@@ -112,7 +116,16 @@ export class PaidToRun {
       chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase);
   }
 
-  async access(module: string): Promise<AccessInfo> {
+  /** Concurrent calls for the same module share one chain read. */
+  access(module: string): Promise<AccessInfo> {
+    const pending = this.inFlight.get(module);
+    if (pending) return pending;
+    const p = this.read(module).finally(() => this.inFlight.delete(module));
+    this.inFlight.set(module, p);
+    return p;
+  }
+
+  private async read(module: string): Promise<AccessInfo> {
     const now = this.now();
     const hit = this.cache.get(module);
     if (hit && now - hit.at < this.cacheTtlMs) {

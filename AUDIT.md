@@ -1,0 +1,44 @@
+# Reviews and what changed
+
+The agreement contract went through three adversarial reviews during the hackathon. **They were AI-assisted reviews** (separate Claude agents asked to break the contract and prove each finding with a failing test), **not a professional security audit.** Each finding below links to the test that now covers it, in [`contracts/agreement/src/test.rs`](contracts/agreement/src/test.rs). Run `cargo test` to check them all.
+
+No review found a way to steal funds, pay twice, or move money without the right signature.
+
+## Review 1 (commit a0a3c3c)
+
+| Severity | Finding | Fix | Test |
+|---|---|---|---|
+| High | A fix sent after the delivery deadline turned on-time work into late work, reopening the refund | `on_time` is set once and never cleared | `a_fix_sent_after_the_deadline_keeps_the_delivery_on_time` |
+| High | Work delivered before the deposit (or before `accept`) left the client no review time | Review starts at the later of delivery and deposit; `deliver` needs `accept` | `work_delivered_before_payment_is_reviewed_from_the_deposit`, `nothing_is_delivered_before_the_client_accepts` |
+| High | The client had no on-chain way to object: any hash delivered on time was paid by silence | `dispute` inside the review window; `settle` signed by both | `a_dispute_stops_silence_and_ends_in_a_split_if_nobody_agrees`, `a_dispute_must_come_inside_the_review_window` |
+| Medium | A late delivery froze the deposit forever | Late work can be refused during its review window; after that, silence pays it | `late_delivery_left_unanswered_is_released`, `on_time_delivery_blocks_refund_late_delivery_can_be_refused` |
+| Medium | `approve` didn't name what was approved; a swapped delivery could be approved | `approve(index, deliverable)` must match the latest hash | `approval_names_the_exact_delivery` |
+| Medium | A fee-taking token left the contract short; the client signed without restating terms | Only Stellar Asset Contracts; deposit checks the amount received; `accept(token, total)` | `only_stellar_asset_tokens_are_accepted`, `accept_restates_token_and_total` |
+| Low | Degenerate terms accepted (review 0 or endless, deadlines in the past) | Constructor bounds | `constructor_rejects_bad_terms` |
+| Low | Refusing late work made the module perpetual for free | Perpetual only when every milestone of the module is paid in full | `refused_late_work_is_never_perpetual` |
+
+## Review 2 (commit 4680493)
+
+| Severity | Finding | Fix | Test |
+|---|---|---|---|
+| High | Resending a delivery (even the same hash) erased the client's dispute | A dispute survives redelivery; the client approves the fix by its hash | `a_redelivery_does_not_erase_the_dispute` |
+| High | A dispute over on-time work could last forever: either side could sit on the deposit | Without a deal in 30 days, anyone can close it half-and-half | `a_dispute_stops_silence_and_ends_in_a_split_if_nobody_agrees` |
+| Medium | `settle` with nothing to the vendor made the module perpetual | Perpetual needs payment in full | `a_full_refund_by_agreement_is_not_a_perpetual_license` |
+| Low | Delivery before `accept` voided the refund the client was about to sign for | `deliver` needs `accept` | `nothing_is_delivered_before_the_client_accepts` |
+| Low | A 1-second review window made disputes impossible in practice | Review at least 60 seconds (short, for live demos) | `constructor_rejects_bad_terms` |
+
+## Review 3 (commit 81a4d32)
+
+| Severity | Finding | Fix | Test |
+|---|---|---|---|
+| High | Depositing late and refunding at once unlocked a restricted module for free | A vendor who lets the delivery deadline pass without delivering can't restrict the module at all, so the trick gains nothing | `a_vendor_who_never_delivers_cannot_restrict_the_module` |
+| High | One side's account refusing a transfer (frozen, no trustline) made the other side's payout revert too | Failed payouts are recorded and sent later with `withdraw` | `a_blocked_vendor_cannot_trap_the_clients_half`, `an_owed_payout_can_be_withdrawn_later` |
+| Test gap | Balance invariant, negative auth per function | Added | `the_contract_always_holds_exactly_what_it_owes`, `only_the_right_party_signs_each_step` |
+
+## Accepted as designed
+
+- After a split or a refund, the milestone no longer restricts the module (`Active`, never `Perpetual`).
+- After a dispute over late work runs 30 days without a deal, the client can still refund, but anyone can also close it half-and-half first. The client had the whole period to refund.
+- An agreement the client never accepted governs nothing (`Active`).
+- Reading `access` doesn't extend the agreement's life on chain; every state change does, and anyone can call `bump`.
+- The token's issuer can freeze balances and, if its asset allows it, claw funds back. Payouts to a frozen account wait for `withdraw`.

@@ -22,6 +22,7 @@
 //! | one not deposited, before its due date          | `Active`      |
 //! | one not deposited, past due, inside grace       | `Grace`       |
 //! | one not deposited, grace period over            | `ReadOnly`    |
+//! | one never delivered, delivery deadline passed   | `Active`      |
 //! | every one paid to the vendor in full            | `Perpetual`   |
 //!
 //! `ReadOnly` never means "delete" or "lock out": the client always keeps
@@ -45,7 +46,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    Env, Symbol, Vec,
+    Env, Executable, Symbol, Vec,
 };
 
 #[cfg(test)]
@@ -166,6 +167,9 @@ pub enum Error {
     TooLate = 15,
     /// Nothing is waiting to be withdrawn for this address.
     NothingOwed = 16,
+    /// The token must be a Stellar Asset Contract (such as USDC's), whose
+    /// behaviour no party to the agreement can change.
+    UnsupportedToken = 17,
 }
 
 /// Keep the agreement alive for months without anyone touching it.
@@ -301,6 +305,9 @@ impl Agreement {
         vendor.require_auth();
         if terms.is_empty() || terms.len() > MAX_MILESTONES || vendor == client {
             return Err(Error::InvalidTerms);
+        }
+        if !matches!(token.executable(), Some(Executable::StellarAsset)) {
+            return Err(Error::UnsupportedToken);
         }
         let now = env.ledger().timestamp();
         let mut total: i128 = 0;
@@ -605,10 +612,14 @@ impl Agreement {
             until: 0,
         };
         for m in ms.iter() {
-            // Paid, or closed: nothing is owed for this milestone. A refund
-            // means the vendor didn't deliver in time, which never counts
-            // against the client.
-            if m.terms.module != module || m.deposited_at != 0 || m.closed() {
+            // Paid, or closed: nothing is owed for this milestone. A vendor
+            // who let the delivery deadline pass without delivering (and a
+            // refund, which needs that) never counts against the client.
+            if m.terms.module != module
+                || m.deposited_at != 0
+                || m.closed()
+                || (m.deliverable.is_none() && now > m.terms.deliver_by)
+            {
                 continue;
             }
             let grace_end = m.terms.due.saturating_add(m.terms.grace);
