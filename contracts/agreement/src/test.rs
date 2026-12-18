@@ -215,3 +215,22 @@ fn client_must_accept_before_paying() {
     assert_eq!(a.access(&symbol_short!("inventory")).state, Access::ReadOnly);
     assert_eq!(a.try_accept(), Err(Ok(Error::AlreadyAccepted)));
 }
+
+#[test]
+fn deliverable_is_final_after_payment() {
+    let s = setup();
+    s.agreement.deliver(&0, &BytesN::from_array(&s.env, &[1u8; 32]));
+    s.agreement.pay(&0);
+    assert_eq!(
+        s.agreement.try_deliver(&0, &BytesN::from_array(&s.env, &[2u8; 32])),
+        Err(Ok(Error::AlreadyPaid))
+    );
+}
+
+#[test]
+fn state_changes_extend_ttl() {
+    use soroban_sdk::testutils::storage::Instance as _;
+    let s = setup();
+    let ttl = s.env.as_contract(&s.agreement.address, || s.env.storage().instance().get_ttl());
+    assert!(ttl >= 30 * 17_280, "ttl {ttl}");
+}

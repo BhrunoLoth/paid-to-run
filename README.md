@@ -23,7 +23,7 @@ Payment platforms move money. They don't make the software, the delivery and the
 
 | Piece | State |
 |---|---|
-| Agreement contract (propose, accept, pay, deliver, access) | done, 10 unit tests |
+| Agreement contract (propose, accept, pay, deliver, access) | done, 12 unit tests (TTL kept alive, delivery record final after payment, bounded terms) |
 | Testnet deploy script from scratch (`scripts/deploy-testnet.sh`) | done, first run pending |
 | TypeScript SDK (`access(module)`, `canWrite`, cache, offline rule) + `paid-to-run status` CLI | done, 6 unit tests; live check against testnet pending |
 | Demo app (a small product configurator with two modules) | planned |

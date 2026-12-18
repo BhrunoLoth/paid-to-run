@@ -95,6 +95,16 @@ pub enum Error {
     AlreadyAccepted = 6,
 }
 
+/// Keep the agreement alive for months without anyone touching it.
+const DAY_LEDGERS: u32 = 17_280;
+const TTL_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+const TTL_EXTEND_TO: u32 = 180 * DAY_LEDGERS;
+const MAX_MILESTONES: u32 = 32;
+
+fn bump(env: &Env) {
+    env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
 #[contracttype]
 enum Key {
     Parties,
@@ -140,14 +150,16 @@ impl Agreement {
         terms: Vec<MilestoneTerms>,
     ) -> Result<(), Error> {
         vendor.require_auth();
-        if terms.is_empty() || vendor == client {
+        if terms.is_empty() || terms.len() > MAX_MILESTONES || vendor == client {
             return Err(Error::InvalidTerms);
         }
+        let mut total: i128 = 0;
         let mut milestones = Vec::new(&env);
         for t in terms.iter() {
             if t.amount <= 0 {
                 return Err(Error::InvalidTerms);
             }
+            total = total.checked_add(t.amount).ok_or(Error::InvalidTerms)?;
             milestones.push_back(Milestone {
                 terms: t,
                 paid_at: 0,
@@ -163,7 +175,13 @@ impl Agreement {
             },
         );
         env.storage().instance().set(&Key::Milestones, &milestones);
+        bump(&env);
         Ok(())
+    }
+
+    /// Anyone may keep the agreement from being archived.
+    pub fn bump(env: Env) {
+        bump(&env);
     }
 
     /// The client signs the proposed terms. Payments are possible only after this.
@@ -174,6 +192,7 @@ impl Agreement {
         let parties = Self::parties(env.clone());
         parties.client.require_auth();
         env.storage().instance().set(&Key::Accepted, &true);
+        bump(&env);
         Accepted {
             client: parties.client,
         }
@@ -193,9 +212,14 @@ impl Agreement {
         parties.vendor.require_auth();
         let mut ms = Self::milestones(env.clone());
         let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
+        // Once paid, the record of what was delivered is final.
+        if m.paid_at != 0 {
+            return Err(Error::AlreadyPaid);
+        }
         m.deliverable = Some(hash.clone());
         ms.set(index, m);
         env.storage().instance().set(&Key::Milestones, &ms);
+        bump(&env);
         Delivered { index, hash }.publish(&env);
         Ok(())
     }
@@ -222,6 +246,7 @@ impl Agreement {
         let amount = m.terms.amount;
         ms.set(index, m);
         env.storage().instance().set(&Key::Milestones, &ms);
+        bump(&env);
         Paid { index, amount }.publish(&env);
 
         if ms.iter().all(|m| m.paid_at != 0) {
