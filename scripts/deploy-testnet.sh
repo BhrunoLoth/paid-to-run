@@ -25,7 +25,7 @@ JSON
 )"
 
 log "Client accepts the terms"
-TX_ACCEPT=$(tx ptr-client "$AGREEMENT" accept)
+TX_ACCEPT=$(tx ptr-client "$AGREEMENT" accept --token "$TOKEN" --total 7000000000)
 for m in inventory reports; do echo "$m: $(view "$AGREEMENT" access --module $m)" >&2; done
 
 mkdir -p deployments
@@ -49,5 +49,6 @@ Done: deployments/testnet.json. inventory falls to grace in ${DUE0}s and to read
   stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- access --module inventory
   stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- deposit --from $CLIENT --index 0
   stellar contract invoke --id $AGREEMENT --source ptr-vendor --network $NET -- deliver --index 0 --hash $(sha demo-inventory-v1)
-  stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- approve --index 0
+  stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- approve --index 0 --deliverable $(sha demo-inventory-v1)
+  stellar contract invoke --id $AGREEMENT --source ptr-client --network $NET -- dispute --index 0
 TXT

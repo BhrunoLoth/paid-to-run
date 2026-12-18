@@ -6,7 +6,7 @@ use soroban_sdk::{
     symbol_short,
     testutils::{storage::Instance as _, Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, BytesN, Env, Symbol,
+    vec, Address, BytesN, Env, IntoVal, Symbol,
 };
 
 const DAY: u64 = 86_400;
@@ -92,7 +92,7 @@ fn setup_unaccepted<'a>() -> Setup<'a> {
 
 fn setup<'a>() -> Setup<'a> {
     let s = setup_unaccepted();
-    s.agreement.accept();
+    s.agreement.accept(&s.token.address, &700);
     s
 }
 
@@ -151,10 +151,13 @@ fn unaccepted_agreement_governs_nothing() {
         s.agreement.try_deposit(&s.client, &0),
         Err(Ok(Error::NotAccepted))
     );
-    s.agreement.accept();
+    s.agreement.accept(&s.token.address, &700);
     assert_eq!(s.env.auths()[0].0, s.client);
     assert_eq!(s.state(inv()), Access::ReadOnly);
-    assert_eq!(s.agreement.try_accept(), Err(Ok(Error::AlreadyAccepted)));
+    assert_eq!(
+        s.agreement.try_accept(&s.token.address, &700),
+        Err(Ok(Error::AlreadyAccepted))
+    );
 }
 
 #[test]
@@ -209,7 +212,7 @@ fn client_approval_releases_to_vendor() {
     let s = setup();
     s.agreement.deposit(&s.client, &0);
     s.agreement.deliver(&0, &s.hash(1));
-    s.agreement.approve(&0);
+    s.agreement.approve(&0, &s.hash(1));
     assert_eq!(s.env.auths()[0].0, s.client);
     assert_eq!(s.token.balance(&s.vendor), 300);
     assert_eq!(s.contract_balance(), 0);
@@ -232,23 +235,32 @@ fn silence_releases_after_the_review_window() {
 fn nothing_is_released_without_delivery_or_deposit() {
     let s = setup();
     s.agreement.deposit(&s.client, &0);
-    assert_eq!(s.agreement.try_approve(&0), Err(Ok(Error::NotDelivered)));
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(1)),
+        Err(Ok(Error::NotDelivered))
+    );
     assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::NotDelivered)));
 
     s.agreement.deliver(&1, &s.hash(2));
-    assert_eq!(s.agreement.try_approve(&1), Err(Ok(Error::NotDeposited)));
+    assert_eq!(
+        s.agreement.try_approve(&1, &s.hash(2)),
+        Err(Ok(Error::NotDeposited))
+    );
 }
 
 #[test]
-fn work_delivered_before_payment_is_paid_on_deposit_after_review() {
-    // The real case: work delivered first, money later.
+fn work_delivered_before_payment_is_reviewed_from_the_deposit() {
+    // The real case: work delivered first, money later. The client still
+    // gets the full review window once their money is in (audit A2).
     let s = setup();
     s.agreement.deliver(&0, &s.hash(1));
     s.at(16 * DAY);
     assert_eq!(s.state(inv()), Access::ReadOnly);
     s.agreement.deposit(&s.client, &0);
     assert_eq!(s.state(inv()), Access::Active);
-    s.agreement.release(&0); // review window long over
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
+    s.at(19 * DAY);
+    s.agreement.release(&0);
     assert_eq!(s.token.balance(&s.vendor), 300);
 }
 
@@ -271,7 +283,10 @@ fn redelivery_restarts_review_and_closed_milestones_are_final() {
         s.agreement.milestones().get(0).unwrap().deliverable,
         Some(s.hash(2))
     );
-    assert_eq!(s.agreement.try_approve(&0), Err(Ok(Error::Closed)));
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(2)),
+        Err(Ok(Error::Closed))
+    );
 }
 
 // ---------- refund: the client is never stuck paying for nothing ----------
@@ -297,7 +312,7 @@ fn refund_when_nothing_is_delivered_by_the_deadline() {
 }
 
 #[test]
-fn on_time_delivery_blocks_refund_late_delivery_does_not() {
+fn on_time_delivery_blocks_refund_late_delivery_can_be_refused() {
     let s = setup();
     s.agreement.deposit(&s.client, &0);
     s.agreement.deposit(&s.client, &1);
@@ -305,12 +320,25 @@ fn on_time_delivery_blocks_refund_late_delivery_does_not() {
     s.at(31 * DAY);
     s.agreement.deliver(&1, &s.hash(2)); // late: deadline was day 30
     assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::AlreadyDelivered)));
-    // Silence can't turn a late delivery into payment...
-    s.at(40 * DAY);
-    assert_eq!(s.agreement.try_release(&1), Err(Ok(Error::NotDelivered)));
-    // ...but the client may still refund it, or approve it.
+    // Inside the late delivery's review window the client may refuse it.
+    s.at(33 * DAY);
     s.agreement.refund(&1);
     assert_eq!(s.token.balance(&s.client), 700);
+}
+
+#[test]
+fn late_delivery_left_unanswered_is_released() {
+    // Audit M1/p5: a late delivery doesn't freeze the deposit forever.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.at(21 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // one day late
+    s.at(24 * DAY - 1);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
+    s.at(24 * DAY);
+    assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::AlreadyDelivered)));
+    s.agreement.release(&0);
+    assert_eq!(s.token.balance(&s.vendor), 300);
 }
 
 #[test]
@@ -329,9 +357,11 @@ fn closing_every_milestone_makes_it_perpetual() {
     s.agreement.deposit(&s.client, &1);
     s.agreement.deliver(&0, &s.hash(1));
     s.agreement.deliver(&1, &s.hash(2));
-    s.agreement.approve(&0);
-    assert_eq!(s.state(inv()), Access::Active);
-    s.agreement.approve(&1);
+    s.agreement.approve(&0, &s.hash(1));
+    // A module is yours as soon as all of its milestones are paid.
+    assert_eq!(s.state(inv()), Access::Perpetual);
+    assert_eq!(s.state(rep()), Access::Active);
+    s.agreement.approve(&1, &s.hash(2));
     s.at(1_000 * DAY);
     for m in [inv(), rep()] {
         let a = s.agreement.access(&m);
@@ -364,7 +394,7 @@ fn only_vendor_delivers_and_only_client_approves_or_refunds() {
     s.agreement.deliver(&0, &s.hash(1));
     assert_eq!(s.env.auths()[0].0, s.vendor);
     s.agreement.deposit(&s.client, &0);
-    s.agreement.approve(&0);
+    s.agreement.approve(&0, &s.hash(1));
     assert_eq!(s.env.auths()[0].0, s.client);
 }
 
@@ -391,9 +421,9 @@ fn a_stranger_cannot_refund() {
 #[test]
 fn state_changes_keep_the_agreement_alive() {
     let s = setup();
-    let ttl = s
-        .env
-        .as_contract(&s.agreement.address, || s.env.storage().instance().get_ttl());
+    let ttl = s.env.as_contract(&s.agreement.address, || {
+        s.env.storage().instance().get_ttl()
+    });
     assert!(ttl >= 30 * 17_280, "ttl {ttl}");
 }
 
@@ -417,7 +447,7 @@ fn constructor_rejects_bad_terms() {
         due: 1,
         grace: 0,
         deliver_by: 1,
-        review: 0,
+        review: 1,
     };
     assert!(try_register(&env, &vendor, &client, vec![&env, one(1)]));
     assert!(!try_register(&env, &vendor, &client, vec![&env, one(0)]));
@@ -435,4 +465,320 @@ fn constructor_rejects_bad_terms() {
         many.push_back(one(1));
     }
     assert!(!try_register(&env, &vendor, &client, many));
+
+    // Degenerate timing (audit B1, p6/p7).
+    let with = |f: &dyn Fn(&mut MilestoneTerms)| {
+        let mut t = one(1);
+        f(&mut t);
+        vec![&env, t]
+    };
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.review = 0)
+    ));
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.review = u64::MAX)
+    ));
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.review = 91 * DAY)
+    ));
+    assert!(try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.review = 90 * DAY)
+    ));
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.grace = 366 * DAY)
+    ));
+    assert!(!try_register(&env, &vendor, &client, with(&|t| t.due = 0)));
+    assert!(!try_register(
+        &env,
+        &vendor,
+        &client,
+        with(&|t| t.deliver_by = 0)
+    ));
+}
+
+// ---------- audit regressions (commit a0a3c3c review) ----------
+
+#[test]
+fn a_fix_sent_after_the_deadline_keeps_the_delivery_on_time() {
+    // A1/p1: the on-time flag never goes back to false.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.at(5 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // on time (deliver_by = day 20)
+    s.at(21 * DAY);
+    s.agreement.deliver(&0, &s.hash(2)); // the fix the client asked for
+    assert!(s.agreement.milestones().get(0).unwrap().on_time);
+    assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::AlreadyDelivered)));
+    s.at(24 * DAY);
+    s.agreement.release(&0);
+    assert_eq!(s.token.balance(&s.vendor), 300);
+}
+
+#[test]
+fn delivering_before_the_client_accepts_does_not_skip_the_review() {
+    // A2/p2b.
+    let s = setup_unaccepted();
+    s.agreement.deliver(&0, &s.hash(7));
+    s.at(10 * DAY);
+    s.agreement.accept(&s.token.address, &700);
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
+    s.agreement.dispute(&0); // and the client can still object
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+}
+
+#[test]
+fn approval_names_the_exact_delivery() {
+    // M2/p3: a delivery swapped in front of the approval isn't approved.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1)); // the client reviews this one
+    s.agreement.deliver(&0, &s.hash(2)); // swapped just before the approval
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(1)),
+        Err(Ok(Error::WrongDeliverable))
+    );
+    assert_eq!(s.contract_balance(), 300);
+    s.agreement.approve(&0, &s.hash(2));
+    assert_eq!(s.token.balance(&s.vendor), 300);
+}
+
+#[test]
+fn refused_late_work_is_never_perpetual() {
+    // p4: a refund leaves the module Active, never Perpetual.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deposit(&s.client, &1);
+    s.at(21 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // one day late
+    s.agreement.deliver(&1, &s.hash(2)); // on time
+    s.at(24 * DAY - 1);
+    s.agreement.refund(&0);
+    s.at(24 * DAY);
+    s.agreement.release(&1);
+    assert_eq!(s.state(inv()), Access::Active);
+    assert_eq!(s.state(rep()), Access::Perpetual);
+    assert_eq!(s.token.balance(&s.client), 600);
+}
+
+// ---------- dispute and settle: the client can break the silence ----------
+
+#[test]
+fn a_dispute_stops_silence_from_paying_the_vendor() {
+    // A3: a junk hash delivered on time no longer gets paid by default.
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(0));
+    s.at(2 * DAY);
+    s.agreement.dispute(&0);
+    assert_eq!(s.env.auths()[0].0, s.client);
+    assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::Disputed)));
+    s.at(100 * DAY);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+    // On-time work can't be refunded either: the way out is to agree.
+    assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::AlreadyDelivered)));
+    assert_eq!(s.contract_balance(), 300);
+}
+
+#[test]
+fn a_dispute_must_come_inside_the_review_window() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::NotDelivered)));
+    s.agreement.deliver(&0, &s.hash(1));
+    s.at(4 * DAY);
+    assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::TooLate)));
+    assert_eq!(s.agreement.try_dispute(&1), Err(Ok(Error::NotDeposited)));
+}
+
+#[test]
+fn a_new_delivery_answers_the_dispute_and_opens_a_new_review() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+    s.at(3 * DAY);
+    s.agreement.deliver(&0, &s.hash(2)); // the fix
+    assert!(!s.agreement.milestones().get(0).unwrap().disputed);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::TooEarly)));
+    s.at(6 * DAY);
+    s.agreement.release(&0);
+    assert_eq!(s.token.balance(&s.vendor), 300);
+}
+
+#[test]
+fn the_client_may_still_approve_after_disputing() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+    s.agreement.approve(&0, &s.hash(1));
+    assert_eq!(s.token.balance(&s.vendor), 300);
+}
+
+#[test]
+fn a_disputed_late_delivery_can_still_be_refunded() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.at(21 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // late
+    s.agreement.dispute(&0);
+    s.at(50 * DAY); // long after its review window
+    s.agreement.refund(&0);
+    assert_eq!(s.token.balance(&s.client), 1_000);
+}
+
+#[test]
+fn both_sides_settle_a_dispute_by_splitting_the_deposit() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+    assert_eq!(
+        s.agreement.try_settle(&0, &301),
+        Err(Ok(Error::InvalidTerms))
+    );
+    assert_eq!(
+        s.agreement.try_settle(&0, &-1),
+        Err(Ok(Error::InvalidTerms))
+    );
+    s.agreement.settle(&0, &200);
+    let signers: std::vec::Vec<Address> = s.env.auths().iter().map(|a| a.0.clone()).collect();
+    assert!(signers.contains(&s.vendor) && signers.contains(&s.client));
+    assert_eq!(s.token.balance(&s.vendor), 200);
+    assert_eq!(s.token.balance(&s.client), 800);
+    assert_eq!(s.contract_balance(), 0);
+    let m = s.agreement.milestones().get(0).unwrap();
+    assert!(m.released && m.paid == 200);
+    assert_eq!(s.agreement.try_settle(&0, &0), Err(Ok(Error::Closed)));
+}
+
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn the_vendor_alone_cannot_settle() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+    let vendor = s.vendor.clone();
+    let id = s.agreement.address.clone();
+    s.env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &vendor,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &id,
+            fn_name: "settle",
+            args: (0u32, 300i128).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    s.agreement.settle(&0, &300);
+}
+
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn a_stranger_cannot_dispute() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.env.set_auths(&[]);
+    s.agreement.dispute(&0);
+}
+
+// ---------- the client signs what they read; the token must be honest ----------
+
+#[test]
+fn accept_restates_token_and_total() {
+    // M3: the client can't sign a different agreement by mistake.
+    let s = setup_unaccepted();
+    let other = Address::generate(&s.env);
+    assert_eq!(
+        s.agreement.try_accept(&other, &700),
+        Err(Ok(Error::TermsMismatch))
+    );
+    assert_eq!(
+        s.agreement.try_accept(&s.token.address, &699),
+        Err(Ok(Error::TermsMismatch))
+    );
+    assert!(!s.agreement.accepted());
+    s.agreement.accept(&s.token.address, &700);
+    assert!(s.agreement.accepted());
+}
+
+#[test]
+fn extend_only_touches_open_unpaid_milestones() {
+    let s = setup();
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(
+        s.agreement.try_extend(&0, &(30 * DAY)),
+        Err(Ok(Error::Closed))
+    );
+}
+
+mod fee_token {
+    use soroban_sdk::{contract, contractimpl, Address, Env, Map};
+
+    /// A token that keeps 1% of every transfer (audit p8).
+    #[contract]
+    pub struct FeeToken;
+
+    #[contractimpl]
+    impl FeeToken {
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            let mut b = Self::all(&env);
+            b.set(to.clone(), b.get(to).unwrap_or(0) + amount);
+            env.storage().instance().set(&0u32, &b);
+        }
+        pub fn balance(env: Env, id: Address) -> i128 {
+            Self::all(&env).get(id).unwrap_or(0)
+        }
+        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            let mut b = Self::all(&env);
+            let fb = b.get(from.clone()).unwrap_or(0);
+            assert!(fb >= amount, "insufficient");
+            b.set(from, fb - amount);
+            b.set(to.clone(), b.get(to).unwrap_or(0) + amount - amount / 100);
+            env.storage().instance().set(&0u32, &b);
+        }
+        fn all(env: &Env) -> Map<Address, i128> {
+            env.storage().instance().get(&0u32).unwrap_or(Map::new(env))
+        }
+    }
+}
+
+#[test]
+fn a_token_that_takes_a_fee_is_refused_and_nothing_moves() {
+    // M3/p8: the contract would hold less than it owes.
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let tok = env.register(fee_token::FeeToken, ());
+    let tc = fee_token::FeeTokenClient::new(&env, &tok);
+    tc.mint(&client, &1_000);
+    let id = env.register(
+        Agreement,
+        (vendor, client.clone(), tok.clone(), terms(&env)),
+    );
+    let a = AgreementClient::new(&env, &id);
+    a.accept(&tok, &700);
+    assert_eq!(a.try_deposit(&client, &0), Err(Ok(Error::TermsMismatch)));
+    assert_eq!(tc.balance(&client), 1_000); // rolled back
+    assert_eq!(a.milestones().get(0).unwrap().deposited_at, 0);
 }

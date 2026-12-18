@@ -87,6 +87,10 @@ export const ERROR_CODES: Record<number, string> = {
   9: "TooEarly",
   10: "AlreadyDelivered",
   11: "Closed",
+  12: "Disputed",
+  13: "WrongDeliverable",
+  14: "TermsMismatch",
+  15: "TooLate",
 };
 
 export class PaidToRun {

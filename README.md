@@ -2,19 +2,30 @@
 
 **A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment.
 
-- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the delivery, or when the review window ends in silence. If nothing is delivered by the deadline, the client takes it back.
+- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back.
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work.
-- **The terms can't change after the client signs.** The contract has no upgrade function and isn't deployed from a shared executable, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, releases, refunds.
+- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
 |---|---|
-| Deposited, or refunded because the vendor didn't deliver | `Active` |
+| Deposited, released, or refunded because the vendor didn't deliver in time | `Active` |
 | Not deposited, before the due date | `Active` |
 | Not deposited, past due, inside the grace period | `Grace`: works, with a warning |
 | Not deposited, grace period over | `ReadOnly`: read and export still work, nothing is deleted |
-| Every milestone closed (released or refunded) | `Perpetual` |
+| Every milestone of the module released to the vendor | `Perpetual`: the module is the client's for good |
 
 > **Status:** work in progress for Stellar Hacks: Full Orbit (December 2026). The table under [Status](#status) says what is done, what is simulated and what is not protected, and it is kept true.
+
+How one milestone moves:
+
+```text
+deposit ─┬─ deliver ─┬─ client approves the hash ─────────► vendor paid
+         │           ├─ review window ends, no dispute ────► vendor paid (anyone can trigger it)
+         │           └─ client disputes ─ approve / settle ─► vendor paid, or split as both sign
+         └─ nothing delivered by the deadline ─ refund ────► client gets it back
+```
+
+The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery.
 
 ## Why this exists
 
@@ -36,11 +47,11 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, release, refund, extend, access | done, 24 unit tests |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, release, refund, extend, access | done, 40 unit tests |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 7 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
-| Testnet deployments of the current contract | pending, IDs will be in `deployments/` |
+| Testnet deployments of the current contract | redeploy pending: `deployments/` still holds the run of the previous version |
 | Web demo (a small product configurator with two modules, Freighter) | planned |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 
@@ -72,9 +83,12 @@ Offline policy: the SDK keeps the last chain answer for 72 hours when the networ
 ## What it does not protect
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
-- **No dispute resolution.** The review window is the client's chance to object off chain before silence releases the deposit. The signed master agreement governs disputes.
+- **Disputes are frozen, not judged.** A dispute inside the review window stops silence from paying the vendor. The deposit then stays in the contract until the client approves a delivery or both sides sign a split (`settle`). Who is right is decided under the signed master agreement, not on chain.
+- **A vendor who misses the delivery deadline loses the leverage for that milestone.** The client may refuse the late work and get the deposit back; the module stays `Active`.
+- **Refunds go to the client**, also when someone else made the deposit on the client's behalf.
 - **A delivery hash proves when something was delivered, not what it was worth.**
-- **The token issuer can freeze accounts.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract.
+- **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time.
+- **The agreement must be kept alive.** Every state change extends its life on chain by about six months, and anyone can call `bump` to extend it. One left untouched for longer is archived (funds stay safe) and must be restored before it answers again.
 - **Deposits are held by the contract** until they are released or refunded. Only the rules above move them.
 
 ## Legal design
@@ -86,7 +100,7 @@ Not legal advice. The design follows a preliminary review:
 - A grace period and a warning come before any restriction, and only the overdue module is restricted.
 - Data is never deleted, encrypted or withheld: reading and export always work (LGPD art. 18, GDPR arts. 15 and 20).
 - No personal data on chain: only addresses, amounts, dates and hashes.
-- Paying restores access, and full settlement makes it perpetual.
+- Paying restores access, and a module paid in full becomes perpetual.
 - In a Brazilian domestic contract, the price is set in BRL and USDC is the means of payment.
 
 ## License

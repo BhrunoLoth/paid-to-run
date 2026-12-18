@@ -7,21 +7,21 @@
 //!
 //! - **The client is protected.** Payment is a deposit into this contract, not
 //!   a transfer to the vendor. The vendor gets it when the client approves the
-//!   delivery, or when the review window after the delivery ends in silence.
-//!   If nothing is delivered by the delivery deadline, the client takes the
-//!   deposit back. The terms can't change after the client accepts: this
-//!   contract has no upgrade function and is not deployed from a shared
-//!   executable (see stellar/discussions #2092).
+//!   exact delivery they reviewed, or when the review window ends without the
+//!   client disputing it. If nothing is delivered by the delivery deadline,
+//!   the client takes the deposit back. The terms can't change after the
+//!   client accepts: this contract has no function that replaces its own code
+//!   (see stellar/discussions #2092).
 //! - **The vendor is protected.** The software asks this contract, through the
 //!   SDK, what it may do with each module:
 //!
-//! | milestone                                    | module access |
-//! |----------------------------------------------|---------------|
-//! | deposited, or refunded (vendor didn't deliver)| `Active`     |
-//! | not deposited, before the due date           | `Active`      |
-//! | not deposited, past due, inside grace period | `Grace`       |
-//! | not deposited, grace period over             | `ReadOnly`    |
-//! | every milestone closed (released or refunded)| `Perpetual`   |
+//! | the module's milestones                         | module access |
+//! |-------------------------------------------------|---------------|
+//! | each one deposited, released or refunded        | `Active`      |
+//! | one not deposited, before its due date          | `Active`      |
+//! | one not deposited, past due, inside grace       | `Grace`       |
+//! | one not deposited, grace period over            | `ReadOnly`    |
+//! | every one released to the vendor                | `Perpetual`   |
 //!
 //! `ReadOnly` never means "delete" or "lock out": the client always keeps
 //! reading and exporting their own data.
@@ -29,6 +29,17 @@
 //! Lifecycle: the vendor deploys the agreement with the proposed terms
 //! (constructor), the client signs them with `accept`. Until then the
 //! agreement governs nothing: every module is `Active` and no deposit is taken.
+//!
+//! A milestone moves like this:
+//!
+//! ```text
+//! deposit ─┬─ deliver ─┬─ approve(hash) ───────────────► released
+//!          │           ├─ review window ends in silence ► released (anyone calls release)
+//!          │           └─ dispute ── approve / settle ──► released (split by both sides)
+//!          └─ nothing delivered by deliver_by ─ refund ─► refunded
+//! a late delivery: the client may refund it during its review window,
+//! after that silence releases it like any other delivery.
+//! ```
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
@@ -64,11 +75,21 @@ pub struct MilestoneTerms {
 pub struct Milestone {
     pub terms: MilestoneTerms,
     pub deposited_at: u64,
+    /// Time of the latest delivery.
     pub delivered_at: u64,
-    /// Hash of what the vendor delivered (commit, build or archive), if any.
+    /// Hash of the latest delivery (commit, build or archive), if any.
     pub deliverable: Option<BytesN<32>>,
+    /// Something was delivered by `deliver_by`. Never goes back to false, so
+    /// a later fix doesn't turn on-time work into late work.
+    pub on_time: bool,
+    /// The client contested the latest delivery inside its review window.
+    /// Silence can no longer release the deposit; only `approve` or a
+    /// `settle` signed by both sides can. A new delivery clears it.
+    pub disputed: bool,
     pub released: bool,
     pub refunded: bool,
+    /// What went to the vendor when the milestone closed.
+    pub paid: i128,
 }
 
 impl Milestone {
@@ -76,10 +97,12 @@ impl Milestone {
         self.released || self.refunded
     }
 
-    /// Delivered by the delivery deadline. Only an on-time delivery protects
-    /// the vendor from a refund and lets silence release the deposit.
-    fn delivered_on_time(&self) -> bool {
-        self.delivered_at != 0 && self.delivered_at <= self.terms.deliver_by
+    /// The client's review window starts when the client can see both the
+    /// work and their own money in the contract, whichever comes last.
+    fn review_ends(&self) -> u64 {
+        self.delivered_at
+            .max(self.deposited_at)
+            .saturating_add(self.terms.review)
     }
 }
 
@@ -125,9 +148,18 @@ pub enum Error {
     /// The review window is still open (release) or the delivery
     /// deadline hasn't passed (refund).
     TooEarly = 9,
-    /// An on-time delivery exists, so the deposit can't be refunded.
+    /// A delivery stands (on time, or late and not refused in time), so the
+    /// deposit can't be refunded.
     AlreadyDelivered = 10,
     Closed = 11,
+    /// The client disputed the delivery: silence no longer releases it.
+    Disputed = 12,
+    /// The hash the client approved isn't the latest delivery.
+    WrongDeliverable = 13,
+    /// The token or amounts don't match what was agreed.
+    TermsMismatch = 14,
+    /// The review window is over.
+    TooLate = 15,
 }
 
 /// Keep the agreement alive for months without anyone touching it.
@@ -135,9 +167,14 @@ const DAY_LEDGERS: u32 = 17_280;
 const TTL_THRESHOLD: u32 = 30 * DAY_LEDGERS;
 const TTL_EXTEND_TO: u32 = 180 * DAY_LEDGERS;
 const MAX_MILESTONES: u32 = 32;
+const DAY_SECS: u64 = 86_400;
+const MAX_REVIEW: u64 = 90 * DAY_SECS;
+const MAX_GRACE: u64 = 365 * DAY_SECS;
 
 fn bump(env: &Env) {
-    env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 #[contracttype]
@@ -173,6 +210,14 @@ pub struct Delivered {
     #[topic]
     pub index: u32,
     pub hash: BytesN<32>,
+    pub on_time: bool,
+}
+
+#[contractevent(topics = ["disputed"])]
+pub struct Disputed {
+    #[topic]
+    pub index: u32,
+    pub hash: BytesN<32>,
 }
 
 #[contractevent(topics = ["released"])]
@@ -182,6 +227,14 @@ pub struct Released {
     pub amount: i128,
     /// true if the client approved, false if the review window ran out.
     pub approved: bool,
+}
+
+#[contractevent(topics = ["resolved"])]
+pub struct Resolved {
+    #[topic]
+    pub index: u32,
+    pub to_vendor: i128,
+    pub to_client: i128,
 }
 
 #[contractevent(topics = ["refunded"])]
@@ -200,7 +253,8 @@ pub struct Extended {
 
 #[contractevent(topics = ["settled"])]
 pub struct Settled {
-    pub released: i128,
+    /// Total that went to the vendor over the whole agreement.
+    pub paid: i128,
 }
 
 #[contract]
@@ -220,10 +274,17 @@ impl Agreement {
         if terms.is_empty() || terms.len() > MAX_MILESTONES || vendor == client {
             return Err(Error::InvalidTerms);
         }
+        let now = env.ledger().timestamp();
         let mut total: i128 = 0;
         let mut milestones = Vec::new(&env);
         for t in terms.iter() {
-            if t.amount <= 0 {
+            if t.amount <= 0
+                || t.due <= now
+                || t.deliver_by <= now
+                || t.review == 0
+                || t.review > MAX_REVIEW
+                || t.grace > MAX_GRACE
+            {
                 return Err(Error::InvalidTerms);
             }
             total = total.checked_add(t.amount).ok_or(Error::InvalidTerms)?;
@@ -232,8 +293,11 @@ impl Agreement {
                 deposited_at: 0,
                 delivered_at: 0,
                 deliverable: None,
+                on_time: false,
+                disputed: false,
                 released: false,
                 refunded: false,
+                paid: 0,
             });
         }
         env.storage().instance().set(
@@ -256,13 +320,21 @@ impl Agreement {
         Ok(())
     }
 
-    /// The client signs the proposed terms.
-    pub fn accept(env: Env) -> Result<(), Error> {
+    /// The client signs the proposed terms, restating the token and the
+    /// total they read, so a wrong agreement can't be signed by mistake.
+    pub fn accept(env: Env, token: Address, total: i128) -> Result<(), Error> {
         if Self::accepted(env.clone()) {
             return Err(Error::AlreadyAccepted);
         }
         let parties = Self::parties(env.clone());
         parties.client.require_auth();
+        let agreed: i128 = Self::milestones(env.clone())
+            .iter()
+            .map(|m| m.terms.amount)
+            .sum();
+        if token != parties.token || total != agreed {
+            return Err(Error::TermsMismatch);
+        }
         env.storage().instance().set(&Key::Accepted, &true);
         bump(&env);
         Accepted {
@@ -274,12 +346,15 @@ impl Agreement {
 
     /// Whether the client has signed the terms.
     pub fn accepted(env: Env) -> bool {
-        env.storage().instance().get(&Key::Accepted).unwrap_or(false)
+        env.storage()
+            .instance()
+            .get(&Key::Accepted)
+            .unwrap_or(false)
     }
 
     /// Deposits a milestone's amount into this contract. Anyone may pay on the
-    /// client's behalf (a finance team, a sponsor, a recovered account). The
-    /// module counts as paid from now on.
+    /// client's behalf (a finance team, a sponsor); a refund always goes to
+    /// the client. The module counts as paid from now on.
     pub fn deposit(env: Env, from: Address, index: u32) -> Result<(), Error> {
         if !Self::accepted(env.clone()) {
             return Err(Error::NotAccepted);
@@ -292,11 +367,15 @@ impl Agreement {
             return Err(Error::AlreadyPaid);
         }
         let amount = m.terms.amount;
-        token::Client::new(&env, &parties.token).transfer(
-            &from,
-            &env.current_contract_address(),
-            &amount,
-        );
+        let tc = token::Client::new(&env, &parties.token);
+        let me = env.current_contract_address();
+        let before = tc.balance(&me);
+        tc.transfer(&from, &me, &amount);
+        // A token that takes a fee or rebases would leave the contract short
+        // of what it later owes; refuse it (the whole call is rolled back).
+        if tc.balance(&me) - before != amount {
+            return Err(Error::TermsMismatch);
+        }
         // Non-zero even on a ledger at time 0 (tests).
         m.deposited_at = env.ledger().timestamp().max(1);
         ms.set(index, m);
@@ -311,8 +390,8 @@ impl Agreement {
     }
 
     /// The vendor records the hash of what was delivered. A newer delivery
-    /// replaces the older one and restarts the review window, until the
-    /// milestone is closed.
+    /// replaces the older one, opens a new review window and clears a
+    /// dispute, until the milestone is closed.
     pub fn deliver(env: Env, index: u32, hash: BytesN<32>) -> Result<(), Error> {
         let parties = Self::parties(env.clone());
         parties.vendor.require_auth();
@@ -321,39 +400,123 @@ impl Agreement {
         if m.closed() {
             return Err(Error::Closed);
         }
+        let now = env.ledger().timestamp().max(1);
+        if now <= m.terms.deliver_by {
+            m.on_time = true;
+        }
         m.deliverable = Some(hash.clone());
-        m.delivered_at = env.ledger().timestamp().max(1);
+        m.delivered_at = now;
+        m.disputed = false;
+        let on_time = m.on_time;
         ms.set(index, m);
         Self::save(&env, &ms);
-        Delivered { index, hash }.publish(&env);
+        Delivered {
+            index,
+            hash,
+            on_time,
+        }
+        .publish(&env);
         Ok(())
     }
 
-    /// The client approves the delivery: the deposit goes to the vendor now.
-    pub fn approve(env: Env, index: u32) -> Result<(), Error> {
+    /// The client approves the delivery they reviewed, named by its hash:
+    /// the deposit goes to the vendor now. Works late, or after a dispute.
+    pub fn approve(env: Env, index: u32, deliverable: BytesN<32>) -> Result<(), Error> {
         Self::parties(env.clone()).client.require_auth();
+        let m = Self::milestone(&env, index)?;
+        if m.deliverable.is_some() && m.deliverable != Some(deliverable) {
+            return Err(Error::WrongDeliverable);
+        }
         Self::do_release(&env, index, true)
     }
 
-    /// Anyone may release a deposit once the review window after an on-time
-    /// delivery has passed without approval: silence is approval. A late
-    /// delivery is released only by the client's `approve`.
+    /// The client contests the latest delivery inside its review window.
+    /// The deposit stays in the contract until the client approves a
+    /// delivery or both sides sign a `settle`.
+    pub fn dispute(env: Env, index: u32) -> Result<(), Error> {
+        Self::parties(env.clone()).client.require_auth();
+        let mut ms = Self::milestones(env.clone());
+        let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
+        if m.closed() {
+            return Err(Error::Closed);
+        }
+        if m.deposited_at == 0 {
+            return Err(Error::NotDeposited);
+        }
+        let hash = m.deliverable.clone().ok_or(Error::NotDelivered)?;
+        if m.disputed {
+            return Err(Error::Disputed);
+        }
+        if env.ledger().timestamp() >= m.review_ends() {
+            return Err(Error::TooLate);
+        }
+        m.disputed = true;
+        ms.set(index, m);
+        Self::save(&env, &ms);
+        Disputed { index, hash }.publish(&env);
+        Ok(())
+    }
+
+    /// Both sides agree how to split a deposit: `to_vendor` goes to the
+    /// vendor, the rest back to the client, and the milestone closes.
+    pub fn settle(env: Env, index: u32, to_vendor: i128) -> Result<(), Error> {
+        let parties = Self::parties(env.clone());
+        parties.vendor.require_auth();
+        parties.client.require_auth();
+        let mut ms = Self::milestones(env.clone());
+        let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
+        if m.closed() {
+            return Err(Error::Closed);
+        }
+        if m.deposited_at == 0 {
+            return Err(Error::NotDeposited);
+        }
+        let amount = m.terms.amount;
+        if to_vendor < 0 || to_vendor > amount {
+            return Err(Error::InvalidTerms);
+        }
+        let to_client = amount - to_vendor;
+        m.released = true;
+        m.paid = to_vendor;
+        ms.set(index, m);
+        Self::save(&env, &ms);
+        let tc = token::Client::new(&env, &parties.token);
+        let me = env.current_contract_address();
+        if to_vendor > 0 {
+            tc.transfer(&me, &parties.vendor, &to_vendor);
+        }
+        if to_client > 0 {
+            tc.transfer(&me, &parties.client, &to_client);
+        }
+        Resolved {
+            index,
+            to_vendor,
+            to_client,
+        }
+        .publish(&env);
+        Self::maybe_settled(&env, &ms);
+        Ok(())
+    }
+
+    /// Anyone may release a deposit once the review window after a delivery
+    /// has passed without approval or dispute: silence is approval.
     pub fn release(env: Env, index: u32) -> Result<(), Error> {
-        let m = Self::milestones(env.clone())
-            .get(index)
-            .ok_or(Error::MilestoneNotFound)?;
-        if !m.delivered_on_time() {
+        let m = Self::milestone(&env, index)?;
+        if m.delivered_at == 0 {
             return Err(Error::NotDelivered);
         }
-        if env.ledger().timestamp() < m.delivered_at.saturating_add(m.terms.review) {
+        if m.disputed {
+            return Err(Error::Disputed);
+        }
+        if env.ledger().timestamp() < m.review_ends() {
             return Err(Error::TooEarly);
         }
         Self::do_release(&env, index, false)
     }
 
     /// The client takes a deposit back when nothing was delivered by the
-    /// delivery deadline (a late delivery doesn't block the refund). The
-    /// milestone is closed and no longer counts against the module.
+    /// delivery deadline. Late work may be refused the same way during its
+    /// review window, or afterwards if the client disputed it in time.
     pub fn refund(env: Env, index: u32) -> Result<(), Error> {
         let parties = Self::parties(env.clone());
         parties.client.require_auth();
@@ -365,21 +528,23 @@ impl Agreement {
         if m.deposited_at == 0 {
             return Err(Error::NotDeposited);
         }
-        if m.delivered_on_time() {
-            return Err(Error::AlreadyDelivered);
-        }
-        if env.ledger().timestamp() <= m.terms.deliver_by {
+        let now = env.ledger().timestamp();
+        if now <= m.terms.deliver_by {
             return Err(Error::TooEarly);
         }
+        let late_still_open = m.disputed || now < m.review_ends();
+        if m.on_time || (m.delivered_at != 0 && !late_still_open) {
+            return Err(Error::AlreadyDelivered);
+        }
         let amount = m.terms.amount;
+        m.refunded = true;
+        ms.set(index, m);
+        Self::save(&env, &ms);
         token::Client::new(&env, &parties.token).transfer(
             &env.current_contract_address(),
             &parties.client,
             &amount,
         );
-        m.refunded = true;
-        ms.set(index, m);
-        Self::save(&env, &ms);
         Refunded { index, amount }.publish(&env);
         Self::maybe_settled(&env, &ms);
         Ok(())
@@ -391,6 +556,9 @@ impl Agreement {
         Self::parties(env.clone()).vendor.require_auth();
         let mut ms = Self::milestones(env.clone());
         let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
+        if m.closed() || m.deposited_at != 0 {
+            return Err(Error::Closed);
+        }
         if new_due <= m.terms.due {
             return Err(Error::InvalidTerms);
         }
@@ -417,7 +585,11 @@ impl Agreement {
                 until: 0,
             });
         }
-        if ms.iter().all(|m| m.closed()) {
+        if ms
+            .iter()
+            .filter(|m| m.terms.module == module)
+            .all(|m| m.released)
+        {
             return Ok(AccessInfo {
                 state: Access::Perpetual,
                 until: 0,
@@ -430,7 +602,10 @@ impl Agreement {
             until: 0,
         };
         for m in ms.iter() {
-            if m.terms.module != module || m.deposited_at != 0 || m.refunded {
+            // Paid, or closed: nothing is owed for this milestone. A refund
+            // means the vendor didn't deliver in time, which never counts
+            // against the client.
+            if m.terms.module != module || m.deposited_at != 0 || m.closed() {
                 continue;
             }
             let grace_end = m.terms.due.saturating_add(m.terms.grace);
@@ -468,6 +643,12 @@ impl Agreement {
         env.storage().instance().get(&Key::Milestones).unwrap()
     }
 
+    fn milestone(env: &Env, index: u32) -> Result<Milestone, Error> {
+        Self::milestones(env.clone())
+            .get(index)
+            .ok_or(Error::MilestoneNotFound)
+    }
+
     fn save(env: &Env, ms: &Vec<Milestone>) {
         env.storage().instance().set(&Key::Milestones, ms);
         bump(env);
@@ -487,14 +668,15 @@ impl Agreement {
             return Err(Error::NotDelivered);
         }
         let amount = m.terms.amount;
+        m.released = true;
+        m.paid = amount;
+        ms.set(index, m);
+        Self::save(env, &ms);
         token::Client::new(env, &parties.token).transfer(
             &env.current_contract_address(),
             &parties.vendor,
             &amount,
         );
-        m.released = true;
-        ms.set(index, m);
-        Self::save(env, &ms);
         Released {
             index,
             amount,
@@ -507,12 +689,8 @@ impl Agreement {
 
     fn maybe_settled(env: &Env, ms: &Vec<Milestone>) {
         if ms.iter().all(|m| m.closed()) {
-            let released = ms
-                .iter()
-                .filter(|m| m.released)
-                .map(|m| m.terms.amount)
-                .sum();
-            Settled { released }.publish(env);
+            let paid = ms.iter().map(|m| m.paid).sum();
+            Settled { paid }.publish(env);
         }
     }
 }

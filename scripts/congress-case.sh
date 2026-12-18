@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Replays the real case behind this project on testnet, in about 3 minutes:
 # a two-day congress live stream, delivered in full, paid in part.
-#   milestone 0  "stream"   delivered, deposited, approved -> vendor paid
+#   milestone 0  "stream"   delivered, deposited, approved (by hash) -> vendor paid
 #   milestone 1  "support"  delivered, never deposited     -> read-only after grace
 # Real timers (60 s to pay, 60 s grace), no backdated dates.
 # Amounts follow the real job in dollars of the demo token (4 + 3).
@@ -22,14 +22,14 @@ JSON
 )"
 
 log "Client accepts, vendor delivers both stages"
-TX_ACCEPT=$(tx ptr-client "$AGREEMENT" accept)
+TX_ACCEPT=$(tx ptr-client "$AGREEMENT" accept --token "$TOKEN" --total 70000000)
 H0=$(sha congress-stream-26h); H1=$(sha congress-speaker-support)
 TX_DELIVER0=$(tx ptr-vendor "$AGREEMENT" deliver --index 0 --hash "$H0")
 TX_DELIVER1=$(tx ptr-vendor "$AGREEMENT" deliver --index 1 --hash "$H1")
 
 log "Client pays the first stage only"
 TX_DEPOSIT0=$(tx ptr-client "$AGREEMENT" deposit --from "$CLIENT" --index 0)
-TX_APPROVE0=$(tx ptr-client "$AGREEMENT" approve --index 0)
+TX_APPROVE0=$(tx ptr-client "$AGREEMENT" approve --index 0 --deliverable "$H0")
 
 log "Waiting for the due date and the grace period to pass (~2 min)"
 while (( $(date +%s) <= DUE + GRACE + 5 )); do sleep 10; printf '.' >&2; done; echo >&2
