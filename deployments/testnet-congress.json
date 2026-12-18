@@ -1,17 +1,17 @@
 {
   "network": "testnet",
   "case": "Congress live stream: both stages delivered, only the first paid",
-  "deployed_at": 1797629542,
-  "agreement": "CD2ANECW7DUOHKRSKRM5I4RYZHLBKZ7IOACTGUAWRJQZZK4JIECSYRTA",
+  "deployed_at": 1797630507,
+  "agreement": "CBM5HIXL5AR4O7TNZKYANPJM6FDRAQVSHEC7DMMSCRV33K57XGH2QBUV",
   "token": "CDWU4X2F44AIA6C6OHIR2UECJBZKIH636FFPPNF2TQ2KHT7553GVPNZQ",
   "vendor": "GCJ7QURK2XHIWEPUXLRCNI24SOKF4E7J7SV6FN6MJ27DECYIMZ3H6KV7",
   "client": "GC6I3W2ENGQEGG2RSTC57SKV5SZSSSGQ3QBFW7VRCN3CK63GS4GCKB4H",
-  "wasm_sha256": "b729f57818b01038d5fba3a126c19dc54ce35c70a37c036befdb563a0366e42f",
+  "wasm_sha256": "e5da057d8a622ec74554009a7f35dd626180b3a17d8bf9dcb74579b9242342d7",
   "deliverables": { "stream": "11c9b6ac42fbeaf43b6932be7c7aeb8371e116cc4e2861e25346b5e35749fcef", "support": "4742c9a56b7f2d0cd957e33355cac8a98c2c68b678a5a151c1f9e121a4ae21f5" },
   "tx": {
-    "deploy": "496956fb31dd8850d44a90593ec23739388594809347326662b3411e6b29b849", "accept": "1ac1cdf2e0cf5bbbf250e1af6a2a706af415c1e52338c72ff3ecd93c6a4d70ec",
-    "deliver_0": "147079be5fcffc4055ab868cc635d9118a456e2e75cc535d4406b3e111d2e797", "deliver_1": "9d27d7b4d32a115181aeec464fd88d7499266181bf366a624fe3a9ca491411e4",
-    "deposit_0": "e45cb3a29787fd502d6e66273529a0d1948a0ceb6154a925b3855cbcce68c042", "approve_0": "41af699f0a80bc402dc5c2e643ded50c2d3a9bdcd8f0061efbe236bbfe346ca4"
+    "deploy": "e23b453747ed6eb7ca01ebc0cae2bae29364308bb1b00e911c83bfa6b15cdcc0", "accept": "e44cd1b255719329cf7b8adff8d4f1a9b4e490b0236273433954d1ecf297d3ed",
+    "deliver_0": "8514a4643f2aa02dad403a471400b1892ff97a3640e2e743f06e97e7b60752d6", "deliver_1": "036ca350aed2835685b4dc79fcd854974c4c99392b4bf10c1c1d1772482e96c5",
+    "deposit_0": "8fbfe042722d33e079861cb98c16c9846863ad9b5b1e7da83c45bbfb833ea671", "approve_0": "6286dc5555f2e00d8a4dd1056c1fe9e4c7473082a917233f41e90babc5b02f40"
   },
   "access_after_grace": { "stream": {"state":"Perpetual","until":0}, "support": {"state":"ReadOnly","until":0} }
 }
