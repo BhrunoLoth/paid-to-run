@@ -41,21 +41,29 @@ The review window starts when both the delivery and the deposit are there, so wo
 | If they disagree | A neutral mediator they both named decides; nobody can stall forever (half each after 30 or 60 days, module read-only) | Can dispute inside the review window; silence no longer pays; the mediator looks at what was asked and what was delivered |
 | Always | A public record of terms, deliveries and payments | Data is never deleted; read and export always work |
 
-## Why not just another escrow
+## Not a marketplace: the infrastructure of the contract you already close
 
-Milestone escrows hold money until work is approved, and the good ones let someone neutral decide a dispute. paid-to-run does that too. What none of them does is tell the **software itself** what was paid: the vendor's app asks the contract what each module may do, so an unpaid module falls to read-only on its own, and a module paid in full can't be restricted again. The escrow is the background; the product is software that follows the payment.
+paid-to-run doesn't find clients or freelancers. It's for a software house and a business that already agreed on a project, usually off any platform, and want that agreement to enforce itself: money waits in a contract, a neutral mediator they pick settles disputes, and the delivered software follows the payment.
 
-| | Who holds the money | Who decides a dispute | Fee | Tells the software what was paid |
-|---|---|---|---|---|
-| [Workana](https://help.workana.com/hc/en-us/articles/360041235874) | the marketplace | Workana's own arbitration team, US$10 to request, [final](https://help.workana.com/hc/en-us/articles/360041589474) | vendor 20% up to US$300 paid by that client, then 10%, then 5% above US$3,000; client 4.5% | no |
-| [Upwork](https://www.upwork.com/resources/is-upwork-free) | the marketplace | Upwork's team recommends, then [paid binding arbitration](https://www.upwork.com/resources/upwork-dispute-process) | vendor 0% to 15%, plus client fees | no |
-| [Trustless Work](https://docs.trustlesswork.com/trustless-work/technology-overview/roles-in-trustless-work) | a Soroban escrow | a dispute resolver address set per escrow | platform fee address | no |
-| [Pacta](https://github.com/ralphcoins/pacta) | a Soroban escrow | a jury of staked jurors, by majority | platform fee | no |
-| [Otorga](https://github.com/RaYYeR220/otorga) | Trustless Work escrows | one named arbiter; its README says there is no fallback if the arbiter disappears | Trustless Work's | no |
-| [LinkBayar](https://github.com/lembang78/linkbayar) | a Soroban escrow, per paid link | an arbiter | | unlocks content once, when paid |
-| **paid-to-run** | a Soroban contract per agreement | an optional mediator both sides named, or a split both sign; nobody: half each after 30 or 60 days | none in the contract | **yes**, continuously: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
+**Direct competitors: on-chain milestone escrows.** Holding money and naming an arbiter is common ground; none of them tells the delivered software what was paid.
 
-Checked on 19 December 2026 from each project's own docs or README.
+| | Who decides a dispute | Tells the software what was paid |
+|---|---|---|
+| [Trustless Work](https://docs.trustlesswork.com/trustless-work/technology-overview/roles-in-trustless-work) | a dispute resolver address set per escrow | no |
+| [Otorga](https://github.com/RaYYeR220/otorga) (built on Trustless Work) | one named arbiter; its README says there is no fallback if the arbiter disappears | no |
+| [Pacta](https://github.com/ralphcoins/pacta) | a jury of staked jurors, by majority | no |
+| [LinkBayar](https://github.com/lembang78/linkbayar) | an arbiter | once: a paid link unlocks content |
+| **paid-to-run** | an optional mediator both sides named, or a split both sign; if nobody acts, half each after 30 days (60 with a mediator) | **yes, continuously**: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
+
+**What a software house and its client use today instead.**
+
+| Today | What goes wrong | What paid-to-run changes |
+|---|---|---|
+| A contract with a down payment, then collections and court | Small debts cost more to collect than they're worth; the client has no guarantee the work comes | The money is committed before work starts; an unpaid module restricts itself; nobody goes to court over a small milestone |
+| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No percentage of the project and no platform in the middle; disputes go to a mediator the two choose |
+| The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
+
+Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
 
 ## Why this exists
 
@@ -72,6 +80,10 @@ Payment platforms move money. Escrow services hold it. Neither tells the softwar
 ## Who it's for
 
 Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
+
+## How it makes money
+
+The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
 ## Status
 
