@@ -2,18 +2,18 @@
 
 **A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment.
 
-- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute can't drag on: without a deal in 30 days, the deposit is split in half and the module stays read-only.
+- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work.
 - **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
 |---|---|
 | Deposited, or released to the vendor | `Active` |
-| Disputed, and both sides signed a split (`settle`) | `Active` |
+| Disputed, and both sides signed a split (`settle`) or the mediator ruled (`mediate`) | `Active` |
 | Not deposited, before the due date | `Active` |
 | Not deposited, past due, inside the grace period | `Grace`: works, with a warning |
 | Not deposited, grace period over | `ReadOnly`: read and export still work, nothing is deleted |
-| Disputed, no deal in 30 days, split in half | `ReadOnly`: half paid is not paid |
+| Disputed, no deal or ruling in 30 days (60 with a mediator), split in half | `ReadOnly`: half paid is not paid |
 | Delivered late, or nothing delivered by the deadline | `Active`: only work delivered on time can restrict |
 | Every milestone of the module paid to the vendor in full | `Perpetual`: this agreement can never restrict the module again |
 
@@ -25,7 +25,8 @@ How one milestone moves:
 deposit ─┬─ deliver ─┬─ client approves the hash ─────────► vendor paid
          │           ├─ review window ends, no dispute ────► vendor paid (anyone can trigger it)
          │           └─ client disputes ─┬─ approve / settle ─► vendor paid, or split as both sign
-         │                               └─ 30 days, no deal ──► half to each side, module read-only
+         │                               ├─ mediator rules ─────► split as the mediator decides
+         │                               └─ 30 days (60 with a mediator), nothing ─► half each, module read-only
          └─ nothing delivered by the deadline ─ refund ────► client gets it back
 ```
 
@@ -37,12 +38,24 @@ The review window starts when both the delivery and the deposit are there, so wo
 |---|---|---|
 | Before paying | Sees the money committed in the contract before delivering | Keeps the money until the work is delivered and reviewed |
 | If the other side stalls | An unpaid module falls to read-only by itself, with no collection calls | Gets the deposit back if nothing is delivered on time |
-| If they disagree | A dispute can't drag on: no deal in 30 days means half each, and the module stays read-only | Can dispute inside the review window; silence no longer pays |
+| If they disagree | A neutral mediator they both named decides; nobody can stall forever (half each after 30 or 60 days, module read-only) | Can dispute inside the review window; silence no longer pays; the mediator looks at what was asked and what was delivered |
 | Always | A public record of terms, deliveries and payments | Data is never deleted; read and export always work |
 
 ## Why not just another escrow
 
-Milestone escrows, such as [Trustless Work](https://www.trustlesswork.com) on Stellar, hold money until work is approved. They stop at the money. paid-to-run connects the money to the **software itself**: the vendor's app asks the contract what each module may do, so an unpaid module falls to read-only on its own, and a module paid in full can't be restricted again. The escrow is the background; the product is software that follows the payment.
+Milestone escrows hold money until work is approved, and the good ones let someone neutral decide a dispute. paid-to-run does that too. What none of them does is tell the **software itself** what was paid: the vendor's app asks the contract what each module may do, so an unpaid module falls to read-only on its own, and a module paid in full can't be restricted again. The escrow is the background; the product is software that follows the payment.
+
+| | Who holds the money | Who decides a dispute | Fee | Tells the software what was paid |
+|---|---|---|---|---|
+| [Workana](https://help.workana.com/hc/en-us/articles/360041235874) | the marketplace | Workana's own arbitration team, US$10 to request, [final](https://help.workana.com/hc/en-us/articles/360041589474) | vendor 20% up to US$300 paid by that client, then 10%, then 5% above US$3,000; client 4.5% | no |
+| [Upwork](https://www.upwork.com/resources/is-upwork-free) | the marketplace | Upwork's team recommends, then [paid binding arbitration](https://www.upwork.com/resources/upwork-dispute-process) | vendor 0% to 15%, plus client fees | no |
+| [Trustless Work](https://docs.trustlesswork.com/trustless-work/technology-overview/roles-in-trustless-work) | a Soroban escrow | a dispute resolver address set per escrow | platform fee address | no |
+| [Pacta](https://github.com/ralphcoins/pacta) | a Soroban escrow | a jury of staked jurors, by majority | platform fee | no |
+| [Otorga](https://github.com/RaYYeR220/otorga) | Trustless Work escrows | one named arbiter; its README says there is no fallback if the arbiter disappears | Trustless Work's | no |
+| [LinkBayar](https://github.com/lembang78/linkbayar) | a Soroban escrow, per paid link | an arbiter | | unlocks content once, when paid |
+| **paid-to-run** | a Soroban contract per agreement | an optional mediator both sides named, or a split both sign; nobody: half each after 30 or 60 days | none in the contract | **yes**, continuously: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
+
+Checked on 19 December 2026 from each project's own docs or README.
 
 ## Why this exists
 
@@ -64,12 +77,12 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, release, refund, extend, access | done, 55 unit tests; four AI-assisted adversarial reviews, every finding mapped to a test in [AUDIT.md](AUDIT.md) |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md) |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 9 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
-| Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CCQXLQ3BGA5TDNO4GJEJDCQEKN6OY76FQZ34XRWUDLMGLHJIRCMJ76U7) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CCPINLCXRLF6KDSN34ICDQVOJSXD6QG2ZFDZOLQ4EXP6EA5GVTMSRZ4G); every transaction hash in [deployments/](deployments) |
-| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID); the 30-day forced split is checked in mock mode only. Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
+| Testnet deployments | of the contract **before the mediator** (redeploy pending): [congress case](https://stellar.expert/explorer/testnet/contract/CCQXLQ3BGA5TDNO4GJEJDCQEKN6OY76FQZ34XRWUDLMGLHJIRCMJ76U7) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CCPINLCXRLF6KDSN34ICDQVOJSXD6QG2ZFDZOLQ4EXP6EA5GVTMSRZ4G); every transaction hash in [deployments/](deployments) |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | the version before the mediator walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID); the 30-day forced split and the mediator are checked in mock mode only (92 scripted checks), testnet pass pending. Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 
 ## How to run
@@ -102,7 +115,8 @@ Offline policy: the SDK keeps the last chain answer for 72 hours when the networ
 ## What it does not protect
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
-- **Disputes are not judged on chain.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, or both sides can sign any split (`settle`). With no deal after 30 days, anyone can close it with a half-and-half split, so neither side can sit on the money; the module then stays read-only, because half paid is not paid. Who was right is decided under the signed master agreement.
+- **The contract doesn't judge disputes; people do.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, both sides can sign any split (`settle`), or the mediator named in the terms can rule any split (`mediate`). With no deal and no ruling after 30 days (60 when there is a mediator), anyone can close it with a half-and-half split, so neither side, nor a mediator who disappears, can sit on the money; the module then stays read-only, because half paid is not paid.
+- **A mediator is trusted.** They can give any part of a disputed milestone to either side, and only on milestones the client disputed. Both sides must agree on who it is: the vendor names them when proposing, and the client restates the same address when accepting. Who they are and what they charge belong in the signed master agreement.
 - **A vendor who misses the delivery deadline loses the leverage for that milestone.** Late work never restricts the module, and the client may refuse it during its review window and get the deposit back; the module stays `Active`.
 - **Refunds go to the client**, also when someone else made the deposit on the client's behalf.
 - **No delivery recorded by the deadline means no restriction.** For a monthly fee on software already delivered, the vendor records the delivery hash as soon as the client accepts; otherwise the module can't be restricted and a deposit can be refunded.
@@ -121,6 +135,7 @@ Not legal advice. The design follows a preliminary review:
 - Data is never deleted, encrypted or withheld: reading and export always work (LGPD art. 18, GDPR arts. 15 and 20).
 - No personal data on chain: only addresses, amounts, dates and hashes.
 - Paying restores access, and a module paid in full becomes perpetual.
+- A mediator, when named, is identified in the master agreement with their fee and the evidence they will look at; their on-chain ruling carries out that clause.
 - In a Brazilian domestic contract, the price is set in BRL and USDC is the means of payment.
 
 ## License

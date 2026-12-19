@@ -46,9 +46,21 @@ No review found a way to steal funds, pay twice, or move money without the right
 | Low | Terms whose payment deadline and grace had already passed could still be accepted | `accept` fails with `TermsExpired` | `expired_terms_cannot_be_accepted` |
 | Test gap | Self-deposit, double payout after a settle | Added | `the_contract_cannot_deposit_to_itself`, `a_closed_milestone_never_pays_twice` |
 
+## Added after the reviews: optional mediator (commit a3992e8)
+
+Asked for in a client-side interview: a blind half-and-half split felt unfair, and a business wants someone who looks at what was asked and what was delivered. **Not yet through an adversarial review**; covered by these tests:
+
+| Rule | Test |
+|---|---|
+| The mediator is neither the vendor nor the client | `the_mediator_must_be_neutral` |
+| The client restates the mediator when accepting | `the_client_restates_the_mediator` |
+| A ruling splits any way and lifts the restriction; `Perpetual` only with the full amount | `the_mediator_rules_any_split_and_the_restriction_lifts`, `a_ruling_in_full_for_the_vendor_is_perpetual_and_zero_is_not` |
+| Only open disputes, only the mediator's signature, none without a mediator | `the_mediator_only_rules_on_open_disputes`, `only_the_mediator_signs_a_ruling`, `without_a_mediator_nobody_can_rule` |
+| A mediator who never rules can't freeze the deposit: half each after 60 days, module read-only | `a_mediator_who_never_rules_cannot_freeze_the_deposit` |
+
 ## Accepted as designed
 
-- A split both sides sign lifts the restriction (`Active`, or `Perpetual` only when the module is paid in full). A split forced after 30 days of dispute keeps it `ReadOnly`; exporting data always works.
+- A split both sides sign, or the mediator rules, lifts the restriction (`Active`, or `Perpetual` only when the module is paid in full). A split forced after 30 days of dispute keeps it `ReadOnly`; exporting data always works.
 - A refund only exists when the vendor missed the delivery deadline, and late work never restricts, so a refunded milestone leaves the module `Active`.
 - After a dispute over late work runs 30 days without a deal, the client can still refund, but anyone can also close it half-and-half first. The client had the whole period to refund.
 - An agreement the client never accepted governs nothing (`Active`).
