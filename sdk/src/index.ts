@@ -101,6 +101,8 @@ export const ERROR_CODES: Record<number, string> = {
   17: "UnsupportedToken",
   18: "Underfunded",
   19: "TermsExpired",
+  20: "NoMediator",
+  21: "NotDisputed",
 };
 
 export class PaidToRun {

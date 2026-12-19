@@ -8,9 +8,11 @@
 //! - **The client is protected.** Payment is a deposit into this contract, not
 //!   a transfer to the vendor. The vendor gets it when the client approves the
 //!   exact delivery they reviewed, or when the review window ends without the
-//!   client disputing it. A dispute can't last forever: if the two sides
-//!   don't agree within 30 days, the deposit is split in half. If nothing is delivered by the delivery deadline,
-//!   the client takes the deposit back. The terms can't change after the
+//!   client disputing it. A dispute is decided by the mediator both sides
+//!   named in the terms, if any, who may split the deposit any way. It can't
+//!   last forever: without a deal or a ruling, the deposit is split in half
+//!   after 30 days (60 when there is a mediator). If nothing is delivered by
+//!   the delivery deadline, the client takes the deposit back. The terms can't change after the
 //!   client accepts: this contract has no function that replaces its own code
 //!   (see stellar/discussions #2092).
 //! - **The vendor is protected.** The software asks this contract, through the
@@ -23,6 +25,7 @@
 //! | one not deposited, past due, inside grace       | `Grace`       |
 //! | one not deposited, grace period over            | `ReadOnly`    |
 //! | one not delivered on time, deadline passed      | `Active`      |
+//! | one split as both signed, or as the mediator ruled | `Active`   |
 //! | one split in half after an unresolved dispute   | `ReadOnly`    |
 //! | every one paid to the vendor in full            | `Perpetual`   |
 //!
@@ -39,7 +42,8 @@
 //! deposit ─┬─ deliver ─┬─ approve(hash) ───────────────► released
 //!          │           ├─ review window ends in silence ► released (anyone calls release)
 //!          │           └─ dispute ─┬─ approve / settle ─► released (split as both sign)
-//!          │                       └─ 30 days, no deal ─► released half to each side
+//!          │                       ├─ mediate ──────────► released (split as the mediator rules)
+//!          │                       └─ 30 days (60 with a mediator), no deal ─► half to each side
 //!          └─ nothing delivered by deliver_by ─ refund ─► refunded
 //! a late delivery: the client may refund it during its review window,
 //! after that silence releases it like any other delivery.
@@ -89,8 +93,9 @@ pub struct Milestone {
     /// When the client contested a delivery inside its review window (0 if
     /// never). Silence no longer releases the deposit, and a new delivery
     /// doesn't undo the dispute: the client approves the fix by its hash,
-    /// both sides `settle`, or after `DISPUTE_PERIOD` the deposit is split
-    /// in half.
+    /// both sides `settle`, the mediator rules (`mediate`), or after
+    /// `DISPUTE_PERIOD` (`MEDIATED_PERIOD` with a mediator) the deposit is
+    /// split in half.
     pub disputed_at: u64,
     pub released: bool,
     pub refunded: bool,
@@ -99,6 +104,8 @@ pub struct Milestone {
     /// Closed by the half-and-half split after an unresolved dispute. The
     /// module stays restricted: half paid is not paid.
     pub split_by_timeout: bool,
+    /// Closed by the mediator's ruling.
+    pub mediated: bool,
 }
 
 impl Milestone {
@@ -185,6 +192,10 @@ pub enum Error {
     /// A payment deadline has already passed with its grace period; the
     /// vendor must propose new terms.
     TermsExpired = 19,
+    /// The agreement names no mediator.
+    NoMediator = 20,
+    /// Only a disputed milestone can be ruled on.
+    NotDisputed = 21,
 }
 
 /// Keep the agreement alive for months without anyone touching it.
@@ -199,6 +210,10 @@ const MAX_GRACE: u64 = 365 * DAY_SECS;
 const MIN_REVIEW: u64 = 60;
 /// How long a dispute may stay open before the deposit is split in half.
 const DISPUTE_PERIOD: u64 = 30 * DAY_SECS;
+/// With a mediator named, they get this long to rule before the same
+/// half-and-half split applies, so a mediator who disappears can't freeze
+/// the deposit.
+const MEDIATED_PERIOD: u64 = 60 * DAY_SECS;
 
 fn bump(env: &Env) {
     env.storage()
@@ -211,6 +226,8 @@ enum Key {
     Parties,
     Milestones,
     Accepted,
+    /// Neutral third party who may rule on disputes (optional).
+    Mediator,
     /// Payouts that couldn't be sent (frozen account, missing trustline),
     /// waiting for `withdraw`.
     Owed(Address),
@@ -222,6 +239,7 @@ pub struct Proposed {
     pub client: Address,
     pub token: Address,
     pub total: i128,
+    pub mediator: Option<Address>,
 }
 
 #[contractevent(topics = ["accepted"])]
@@ -269,6 +287,15 @@ pub struct Resolved {
     pub to_client: i128,
 }
 
+/// The mediator ruled on a dispute; `resolved` follows with the amounts.
+#[contractevent(topics = ["mediated"])]
+pub struct Mediated {
+    #[topic]
+    pub index: u32,
+    pub mediator: Address,
+    pub to_vendor: i128,
+}
+
 #[contractevent(topics = ["refunded"])]
 pub struct Refunded {
     #[topic]
@@ -309,17 +336,25 @@ pub struct Agreement;
 
 #[contractimpl]
 impl Agreement {
-    /// The vendor creates the agreement with the proposed terms.
+    /// The vendor creates the agreement with the proposed terms, optionally
+    /// naming a mediator (an accountant, an association, an arbitration
+    /// chamber) the client must restate when accepting.
     pub fn __constructor(
         env: Env,
         vendor: Address,
         client: Address,
         token: Address,
         terms: Vec<MilestoneTerms>,
+        mediator: Option<Address>,
     ) -> Result<(), Error> {
         vendor.require_auth();
         if terms.is_empty() || terms.len() > MAX_MILESTONES || vendor == client {
             return Err(Error::InvalidTerms);
+        }
+        if let Some(m) = &mediator {
+            if *m == vendor || *m == client {
+                return Err(Error::InvalidTerms);
+            }
         }
         if !matches!(token.executable(), Some(Executable::StellarAsset)) {
             return Err(Error::UnsupportedToken);
@@ -349,6 +384,7 @@ impl Agreement {
                 refunded: false,
                 paid: 0,
                 split_by_timeout: false,
+                mediated: false,
             });
         }
         env.storage().instance().set(
@@ -360,20 +396,30 @@ impl Agreement {
             },
         );
         env.storage().instance().set(&Key::Milestones, &milestones);
+        if let Some(m) = &mediator {
+            env.storage().instance().set(&Key::Mediator, m);
+        }
         bump(&env);
         Proposed {
             vendor,
             client,
             token,
             total,
+            mediator,
         }
         .publish(&env);
         Ok(())
     }
 
-    /// The client signs the proposed terms, restating the token and the
-    /// total they read, so a wrong agreement can't be signed by mistake.
-    pub fn accept(env: Env, token: Address, total: i128) -> Result<(), Error> {
+    /// The client signs the proposed terms, restating the token, the total
+    /// and the mediator they read, so a wrong agreement can't be signed by
+    /// mistake.
+    pub fn accept(
+        env: Env,
+        token: Address,
+        total: i128,
+        mediator: Option<Address>,
+    ) -> Result<(), Error> {
         if Self::accepted(env.clone()) {
             return Err(Error::AlreadyAccepted);
         }
@@ -383,7 +429,7 @@ impl Agreement {
             .iter()
             .map(|m| m.terms.amount)
             .sum();
-        if token != parties.token || total != agreed {
+        if token != parties.token || total != agreed || mediator != Self::mediator(env.clone()) {
             return Err(Error::TermsMismatch);
         }
         let now = env.ledger().timestamp();
@@ -492,7 +538,8 @@ impl Agreement {
 
     /// The client contests the latest delivery inside its review window.
     /// The deposit stays in the contract until the client approves a
-    /// delivery, both sides sign a `settle`, or `DISPUTE_PERIOD` passes and
+    /// delivery, both sides sign a `settle`, the mediator rules, or the
+    /// dispute period passes and
     /// `release` splits it in half.
     pub fn dispute(env: Env, index: u32) -> Result<(), Error> {
         Self::parties(env.clone()).client.require_auth();
@@ -525,22 +572,51 @@ impl Agreement {
         let parties = Self::parties(env.clone());
         parties.vendor.require_auth();
         parties.client.require_auth();
-        Self::split(&env, index, Some(to_vendor))
+        Self::split(&env, index, Some(to_vendor), false)
+    }
+
+    /// The mediator named in the terms rules on a disputed milestone:
+    /// `to_vendor` goes to the vendor, the rest back to the client. Like a
+    /// split both sides sign, the ruling lifts the restriction; the module is
+    /// `Perpetual` only if the vendor got the full amount.
+    pub fn mediate(env: Env, index: u32, to_vendor: i128) -> Result<(), Error> {
+        let mediator = Self::mediator(env.clone()).ok_or(Error::NoMediator)?;
+        mediator.require_auth();
+        let m = Self::milestone(&env, index)?;
+        if m.closed() {
+            return Err(Error::Closed);
+        }
+        if m.disputed_at == 0 {
+            return Err(Error::NotDisputed);
+        }
+        Mediated {
+            index,
+            mediator,
+            to_vendor,
+        }
+        .publish(&env);
+        Self::split(&env, index, Some(to_vendor), true)
     }
 
     /// Anyone may release a deposit once the review window after a delivery
     /// has passed without approval or dispute: silence is approval. A
-    /// dispute left without a deal for `DISPUTE_PERIOD` is split in half.
+    /// dispute left without a deal or a ruling for `DISPUTE_PERIOD`
+    /// (`MEDIATED_PERIOD` when there is a mediator) is split in half.
     pub fn release(env: Env, index: u32) -> Result<(), Error> {
         let m = Self::milestone(&env, index)?;
         if m.delivered_at == 0 {
             return Err(Error::NotDelivered);
         }
         if m.disputed_at != 0 {
-            if env.ledger().timestamp() < m.disputed_at.saturating_add(DISPUTE_PERIOD) {
+            let period = if Self::mediator(env.clone()).is_some() {
+                MEDIATED_PERIOD
+            } else {
+                DISPUTE_PERIOD
+            };
+            if env.ledger().timestamp() < m.disputed_at.saturating_add(period) {
                 return Err(Error::Disputed);
             }
-            return Self::split(&env, index, None);
+            return Self::split(&env, index, None, false);
         }
         if env.ledger().timestamp() < m.review_ends() {
             return Err(Error::TooEarly);
@@ -702,6 +778,11 @@ impl Agreement {
         env.storage().instance().get(&Key::Parties).unwrap()
     }
 
+    /// The neutral third party who may rule on disputes, if one was named.
+    pub fn mediator(env: Env) -> Option<Address> {
+        env.storage().instance().get(&Key::Mediator)
+    }
+
     pub fn milestones(env: Env) -> Vec<Milestone> {
         env.storage().instance().get(&Key::Milestones).unwrap()
     }
@@ -748,7 +829,7 @@ impl Agreement {
 
     /// Closes a deposited milestone, sending `to_vendor` to the vendor and
     /// the rest to the client (half each when `None`).
-    fn split(env: &Env, index: u32, to_vendor: Option<i128>) -> Result<(), Error> {
+    fn split(env: &Env, index: u32, to_vendor: Option<i128>, mediated: bool) -> Result<(), Error> {
         let parties = Self::parties(env.clone());
         let mut ms = Self::milestones(env.clone());
         let mut m = ms.get(index).ok_or(Error::MilestoneNotFound)?;
@@ -768,6 +849,7 @@ impl Agreement {
         m.released = true;
         m.paid = to_vendor;
         m.split_by_timeout = forced;
+        m.mediated = mediated;
         ms.set(index, m);
         Self::save(env, &ms);
         Self::pay_out(env, &parties.token, &parties.vendor, to_vendor);

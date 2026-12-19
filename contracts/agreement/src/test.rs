@@ -79,7 +79,13 @@ fn setup_unaccepted<'a>() -> Setup<'a> {
     let t = terms(&env);
     let id = env.register(
         Agreement,
-        (vendor.clone(), client.clone(), sac.address(), t),
+        (
+            vendor.clone(),
+            client.clone(),
+            sac.address(),
+            t,
+            None::<Address>,
+        ),
     );
     Setup {
         token: TokenClient::new(&env, &sac.address()),
@@ -92,7 +98,7 @@ fn setup_unaccepted<'a>() -> Setup<'a> {
 
 fn setup<'a>() -> Setup<'a> {
     let s = setup_unaccepted();
-    s.agreement.accept(&s.token.address, &700);
+    s.agreement.accept(&s.token.address, &700, &None);
     s
 }
 
@@ -151,11 +157,11 @@ fn unaccepted_agreement_governs_nothing() {
         s.agreement.try_deposit(&s.client, &0),
         Err(Ok(Error::NotAccepted))
     );
-    s.agreement.accept(&s.token.address, &700);
+    s.agreement.accept(&s.token.address, &700, &None);
     assert_eq!(s.env.auths()[0].0, s.client);
     assert_eq!(s.state(inv()), Access::Grace);
     assert_eq!(
-        s.agreement.try_accept(&s.token.address, &700),
+        s.agreement.try_accept(&s.token.address, &700, &None),
         Err(Ok(Error::AlreadyAccepted))
     );
 }
@@ -428,11 +434,24 @@ fn state_changes_keep_the_agreement_alive() {
 }
 
 fn try_register(env: &Env, vendor: &Address, client: &Address, t: Vec<MilestoneTerms>) -> bool {
+    try_register_with(env, vendor, client, t, None)
+}
+
+fn try_register_with(
+    env: &Env,
+    vendor: &Address,
+    client: &Address,
+    t: Vec<MilestoneTerms>,
+    mediator: Option<Address>,
+) -> bool {
     let token = env
         .register_stellar_asset_contract_v2(Address::generate(env))
         .address();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        env.register(Agreement, (vendor.clone(), client.clone(), token, t))
+        env.register(
+            Agreement,
+            (vendor.clone(), client.clone(), token, t, mediator),
+        )
     }))
     .is_ok()
 }
@@ -545,7 +564,7 @@ fn nothing_is_delivered_before_the_client_accepts() {
         s.agreement.try_deliver(&0, &s.hash(7)),
         Err(Ok(Error::NotAccepted))
     );
-    s.agreement.accept(&s.token.address, &700);
+    s.agreement.accept(&s.token.address, &700, &None);
     s.agreement.deliver(&0, &s.hash(7));
     s.at(10 * DAY);
     s.agreement.deposit(&s.client, &0);
@@ -746,15 +765,15 @@ fn accept_restates_token_and_total() {
     let s = setup_unaccepted();
     let other = Address::generate(&s.env);
     assert_eq!(
-        s.agreement.try_accept(&other, &700),
+        s.agreement.try_accept(&other, &700, &None),
         Err(Ok(Error::TermsMismatch))
     );
     assert_eq!(
-        s.agreement.try_accept(&s.token.address, &699),
+        s.agreement.try_accept(&s.token.address, &699, &None),
         Err(Ok(Error::TermsMismatch))
     );
     assert!(!s.agreement.accepted());
-    s.agreement.accept(&s.token.address, &700);
+    s.agreement.accept(&s.token.address, &700, &None);
     assert!(s.agreement.accepted());
 }
 
@@ -815,7 +834,13 @@ fn only_stellar_asset_tokens_are_accepted() {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(
             Agreement,
-            (vendor.clone(), client.clone(), fee.clone(), t.clone()),
+            (
+                vendor.clone(),
+                client.clone(),
+                fee.clone(),
+                t.clone(),
+                None::<Address>,
+            ),
         )
     }));
     assert!(res.is_err());
@@ -823,7 +848,13 @@ fn only_stellar_asset_tokens_are_accepted() {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(
             Agreement,
-            (vendor.clone(), client.clone(), account.clone(), t.clone()),
+            (
+                vendor.clone(),
+                client.clone(),
+                account.clone(),
+                t.clone(),
+                None::<Address>,
+            ),
         )
     }));
     assert!(res.is_err());
@@ -868,10 +899,16 @@ fn blocky<'a>() -> Blocky<'a> {
     ];
     let id = env.register(
         Agreement,
-        (vendor.clone(), client.clone(), tok_id.clone(), t),
+        (
+            vendor.clone(),
+            client.clone(),
+            tok_id.clone(),
+            t,
+            None::<Address>,
+        ),
     );
     let a = AgreementClient::new(&env, &id);
-    a.accept(&tok_id, &301);
+    a.accept(&tok_id, &301, &None);
     Blocky {
         env,
         vendor,
@@ -1003,7 +1040,7 @@ fn only_the_right_party_signs_each_step() {
     let s = setup_unaccepted();
     s.env.set_auths(&[]);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        s.agreement.accept(&s.token.address, &700);
+        s.agreement.accept(&s.token.address, &700, &None);
     }));
     assert!(r.is_err());
 }
@@ -1098,10 +1135,16 @@ fn money_clawed_back_is_never_recorded_as_owed() {
     ];
     let id = env.register(
         Agreement,
-        (vendor.clone(), client.clone(), tok_id.clone(), t),
+        (
+            vendor.clone(),
+            client.clone(),
+            tok_id.clone(),
+            t,
+            None::<Address>,
+        ),
     );
     let a = AgreementClient::new(&env, &id);
-    a.accept(&tok_id, &300);
+    a.accept(&tok_id, &300, &None);
     a.deposit(&client, &0);
     let h = BytesN::from_array(&env, &[1; 32]);
     a.deliver(&0, &h);
@@ -1118,7 +1161,7 @@ fn expired_terms_cannot_be_accepted() {
     let s = setup_unaccepted();
     s.at(16 * DAY);
     assert_eq!(
-        s.agreement.try_accept(&s.token.address, &700),
+        s.agreement.try_accept(&s.token.address, &700, &None),
         Err(Ok(Error::TermsExpired))
     );
 }
@@ -1151,4 +1194,199 @@ fn a_closed_milestone_never_pays_twice() {
     assert_eq!(s.agreement.try_refund(&0), Err(Ok(Error::Closed)));
     assert_eq!(s.token.balance(&s.vendor), 100);
     assert_eq!(s.contract_balance(), 0);
+}
+
+// ---------- optional mediator (client interview, 19/12) ----------
+
+fn setup_mediated_unaccepted<'a>() -> (Setup<'a>, Address) {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let mediator = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    StellarAssetClient::new(&env, &sac.address()).mint(&client, &1_000);
+    let id = env.register(
+        Agreement,
+        (
+            vendor.clone(),
+            client.clone(),
+            sac.address(),
+            terms(&env),
+            Some(mediator.clone()),
+        ),
+    );
+    let s = Setup {
+        token: TokenClient::new(&env, &sac.address()),
+        agreement: AgreementClient::new(&env, &id),
+        env,
+        vendor,
+        client,
+    };
+    (s, mediator)
+}
+
+fn setup_mediated<'a>() -> (Setup<'a>, Address) {
+    let (s, m) = setup_mediated_unaccepted();
+    s.agreement.accept(&s.token.address, &700, &Some(m.clone()));
+    (s, m)
+}
+
+fn disputed(s: &Setup) {
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.agreement.dispute(&0);
+}
+
+#[test]
+fn the_mediator_must_be_neutral() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let third = Address::generate(&env);
+    let t = || terms(&env);
+    assert!(try_register_with(&env, &vendor, &client, t(), Some(third)));
+    assert!(!try_register_with(
+        &env,
+        &vendor,
+        &client,
+        t(),
+        Some(vendor.clone())
+    ));
+    assert!(!try_register_with(
+        &env,
+        &vendor,
+        &client,
+        t(),
+        Some(client.clone())
+    ));
+}
+
+#[test]
+fn the_client_restates_the_mediator() {
+    let (s, m) = setup_mediated_unaccepted();
+    assert_eq!(s.agreement.mediator(), Some(m.clone()));
+    let other = Address::generate(&s.env);
+    for wrong in [None, Some(other)] {
+        assert_eq!(
+            s.agreement.try_accept(&s.token.address, &700, &wrong),
+            Err(Ok(Error::TermsMismatch))
+        );
+    }
+    s.agreement.accept(&s.token.address, &700, &Some(m));
+    // And an agreement without a mediator can't be accepted as if it had one.
+    let plain = setup_unaccepted();
+    assert_eq!(plain.agreement.mediator(), None);
+    assert_eq!(
+        plain.agreement.try_accept(
+            &plain.token.address,
+            &700,
+            &Some(Address::generate(&plain.env))
+        ),
+        Err(Ok(Error::TermsMismatch))
+    );
+}
+
+#[test]
+fn the_mediator_rules_any_split_and_the_restriction_lifts() {
+    let (s, m) = setup_mediated();
+    disputed(&s);
+    let (vendor_before, client_before) = (s.token.balance(&s.vendor), s.token.balance(&s.client));
+    s.agreement.mediate(&0, &210);
+    assert_eq!(s.env.auths()[0].0, m);
+    assert_eq!(s.token.balance(&s.vendor), vendor_before + 210);
+    assert_eq!(s.token.balance(&s.client), client_before + 90);
+    assert_eq!(s.contract_balance(), 0);
+    let ms = s.agreement.milestones().get(0).unwrap();
+    assert!(ms.mediated && !ms.split_by_timeout);
+    assert_eq!(ms.paid, 210);
+    s.at(16 * DAY);
+    assert_eq!(s.state(inv()), Access::Active);
+}
+
+#[test]
+fn a_ruling_in_full_for_the_vendor_is_perpetual_and_zero_is_not() {
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    s.agreement.mediate(&0, &300);
+    assert_eq!(s.state(inv()), Access::Perpetual);
+
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    let client_before = s.token.balance(&s.client);
+    s.agreement.mediate(&0, &0);
+    assert_eq!(s.token.balance(&s.client), client_before + 300);
+    assert_eq!(s.state(inv()), Access::Active);
+    s.at(16 * DAY);
+    assert_eq!(s.state(inv()), Access::Active);
+}
+
+#[test]
+fn the_mediator_only_rules_on_open_disputes() {
+    let (s, _) = setup_mediated();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    assert_eq!(
+        s.agreement.try_mediate(&0, &100),
+        Err(Ok(Error::NotDisputed))
+    );
+    assert_eq!(
+        s.agreement.try_mediate(&7, &100),
+        Err(Ok(Error::MilestoneNotFound))
+    );
+    s.agreement.dispute(&0);
+    assert_eq!(
+        s.agreement.try_mediate(&0, &301),
+        Err(Ok(Error::InvalidTerms))
+    );
+    assert_eq!(
+        s.agreement.try_mediate(&0, &-1),
+        Err(Ok(Error::InvalidTerms))
+    );
+    // Both sides can still agree on their own.
+    s.agreement.settle(&0, &150);
+    assert_eq!(s.agreement.try_mediate(&0, &100), Err(Ok(Error::Closed)));
+    assert!(!s.agreement.milestones().get(0).unwrap().mediated);
+}
+
+#[test]
+fn without_a_mediator_nobody_can_rule() {
+    let s = setup();
+    disputed(&s);
+    assert_eq!(
+        s.agreement.try_mediate(&0, &100),
+        Err(Ok(Error::NoMediator))
+    );
+}
+
+#[test]
+fn only_the_mediator_signs_a_ruling() {
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    s.env.set_auths(&[]);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        s.agreement.mediate(&0, &100);
+    }));
+    assert!(r.is_err());
+}
+
+#[test]
+fn a_mediator_who_never_rules_cannot_freeze_the_deposit() {
+    // The mediator gets 60 days; then the same half-and-half split applies
+    // and the module stays read-only.
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    s.at(DAY + 31 * DAY);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+    s.at(DAY + 60 * DAY - 1);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+    s.at(DAY + 60 * DAY);
+    s.agreement.release(&0);
+    let ms = s.agreement.milestones().get(0).unwrap();
+    assert!(ms.split_by_timeout && !ms.mediated);
+    assert_eq!(ms.paid, 150);
+    assert_eq!(s.state(inv()), Access::ReadOnly);
 }
