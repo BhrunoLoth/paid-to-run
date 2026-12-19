@@ -82,6 +82,8 @@ export function requiredSigners(action: Action): Role[] {
       return ["vendor"];
     case "settle":
       return ["vendor", "client"];
+    case "mediate":
+      return ["mediator"];
     case "release":
     case "withdraw":
       return [];
@@ -92,7 +94,7 @@ export function requiredSigners(action: Action): Role[] {
 export function sourceRole(action: Action, canSign: (r: Role) => boolean): Role | null {
   const req = requiredSigners(action);
   if (req.length) return req.every(canSign) ? req[0] : null;
-  const prefer: Role[] = action.fn === "withdraw" ? [action.to, "vendor", "client", "issuer"] : ["vendor", "client", "issuer"];
+  const prefer: Role[] = action.fn === "withdraw" ? [action.to, "vendor", "client", "issuer", "mediator"] : ["vendor", "client", "issuer", "mediator"];
   return prefer.find(canSign) ?? null;
 }
 
@@ -137,8 +139,9 @@ export function parseMilestone(n: Record<string, unknown>): Milestone {
     released: Boolean(n.released),
     refunded: Boolean(n.refunded),
     paid: big(n.paid),
-    // Agreements deployed before this field existed decode it as absent (false).
+    // Agreements deployed before these fields existed decode them as absent (false).
     splitByTimeout: Boolean(n.split_by_timeout),
+    mediated: Boolean(n.mediated),
   };
 }
 
@@ -154,6 +157,8 @@ const u64 = (n: number | bigint) => nativeToScVal(BigInt(n), { type: "u64" });
 const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
 const addr = (a: string) => new Address(a).toScVal();
 const bytes32 = (h: string) => xdr.ScVal.scvBytes(hexToBytes(h));
+/** Option<Address>: the address itself, or void for None. */
+const optAddr = (a: string | null | undefined) => (a ? addr(a) : xdr.ScVal.scvVoid());
 
 /** MilestoneTerms as a Soroban struct: a map with keys in sorted order. */
 function termsScVal(t: TermsInput): xdr.ScVal {
@@ -173,7 +178,8 @@ function callArgs(action: Action, snap: Snapshot): { fn: string; args: xdr.ScVal
   switch (action.fn) {
     case "accept": {
       const total = snap.milestones.reduce((s, m) => s + m.terms.amount, 0n);
-      return { fn: "accept", args: [addr(snap.parties.token), i128(total)] };
+      // The client restates the token, the total and the mediator they read.
+      return { fn: "accept", args: [addr(snap.parties.token), i128(total), optAddr(snap.parties.mediator)] };
     }
     case "deposit":
       return { fn: "deposit", args: [addr(snap.parties.client), u32(action.index)] };
@@ -188,7 +194,8 @@ function callArgs(action: Action, snap: Snapshot): { fn: string; args: xdr.ScVal
     case "extend":
       return { fn: "extend", args: [u32(action.index), u64(action.newDue)] };
     case "settle":
-      return { fn: "settle", args: [u32(action.index), i128(action.toVendor)] };
+    case "mediate":
+      return { fn: action.fn, args: [u32(action.index), i128(action.toVendor)] };
     case "withdraw":
       return { fn: "withdraw", args: [addr(action.to === "vendor" ? snap.parties.vendor : snap.parties.client)] };
   }
@@ -337,10 +344,11 @@ export class TestnetChain implements Chain {
       if (e instanceof SimError || e instanceof ContractError || e instanceof TokenError) throw new NotAgreementError();
       throw e;
     };
-    const [msR, accR, partiesR] = await Promise.all([
+    const [msR, accR, partiesR, mediatorR] = await Promise.all([
       this.view(contractId, "milestones").catch(notAgreement),
       this.view(contractId, "accepted").catch(notAgreement),
       fixed ? Promise.resolve(null) : this.view(contractId, "parties").catch(notAgreement),
+      fixed ? Promise.resolve(null) : this.mediatorOf(contractId),
     ]);
     let milestones: Milestone[];
     try {
@@ -349,7 +357,10 @@ export class TestnetChain implements Chain {
       if (!fixed) {
         const p = partiesR!.value as Record<string, string>;
         if (!p?.vendor || !p.client || !p.token) throw new Error("no parties");
-        fixed = { parties: { vendor: String(p.vendor), client: String(p.client), token: String(p.token) }, modules: modulesOf(milestones) };
+        fixed = {
+          parties: { vendor: String(p.vendor), client: String(p.client), token: String(p.token), mediator: mediatorR },
+          modules: modulesOf(milestones),
+        };
       }
     } catch {
       throw new NotAgreementError();
@@ -386,6 +397,20 @@ export class TestnetChain implements Chain {
       owed: { vendor: big(owedV.value), client: big(owedC.value) },
       balances: { vendor: balV, client: balC, contract: balK },
     };
+  }
+
+  /**
+   * The mediator named in the terms, or null. An agreement deployed before
+   * mediators existed has no `mediator()` function: that reads as none too.
+   */
+  private async mediatorOf(contractId: string): Promise<string | null> {
+    try {
+      const r = await this.view(contractId, "mediator");
+      return r.value ? String(r.value) : null;
+    } catch (e) {
+      if (e instanceof TimeoutError) throw e;
+      return null;
+    }
   }
 
   /* ---------- writes */
@@ -543,11 +568,11 @@ export class TestnetChain implements Chain {
     const s = this.state;
     s.setup ??= { startedAt: Date.now() };
     const steps: SetupStep[] = [
-      { id: "keys", label: "Create vendor, client and issuer keys in this browser", state: "todo" },
-      { id: "fund", label: "Fund the three accounts with friendbot", state: "todo" },
+      { id: "keys", label: "Create vendor, client, issuer and mediator keys in this browser", state: "todo" },
+      { id: "fund", label: "Fund the four accounts with friendbot", state: "todo" },
       { id: "issue", label: `Issue ${ASSET_CODE}: trustlines, ${CLIENT_MINT} to the client`, state: "todo" },
       { id: "sac", label: `Deploy the ${ASSET_CODE} token contract`, state: "todo" },
-      { id: "deploy", label: "Vendor proposes the agreement (deploy with terms)", state: "todo" },
+      { id: "deploy", label: "Vendor proposes the agreement (deploy with terms, naming the mediator)", state: "todo" },
     ];
     const set = (id: string, patch: Partial<SetupStep>) => {
       Object.assign(steps.find((x) => x.id === id)!, patch);
@@ -570,11 +595,20 @@ export class TestnetChain implements Chain {
       }
     };
 
-    await run("keys", !!(s.keys.vendor && s.keys.client && s.keys.issuer), async () => {
-      for (const r of ["vendor", "client", "issuer"] as Role[]) {
+    const ROLES: Role[] = ["vendor", "client", "issuer", "mediator"];
+    await run("keys", ROLES.every((r) => !!s.keys[r]), async () => {
+      // A setup that stopped part-way before mediators existed keeps its keys and only adds the
+      // mediator's (which then still has to be funded); a fresh one creates all four.
+      const resuming = !!(s.keys.vendor && s.keys.client && s.keys.issuer);
+      for (const r of ROLES) {
+        if (resuming && s.keys[r]) continue;
         const kp = Keypair.random();
         s.keys[r] = kp.secret();
         s.addresses[r] = kp.publicKey();
+      }
+      if (resuming) {
+        s.setup!.funded = false;
+        return;
       }
       s.setup = { startedAt: Date.now() };
       delete s.contractId;
@@ -582,8 +616,9 @@ export class TestnetChain implements Chain {
     });
     const kp = (r: Role) => Keypair.fromSecret(s.keys[r]!);
 
+    // The mediator is funded too: it pays the fee of its own ruling.
     await run("fund", !!s.setup.funded, async () => {
-      await Promise.all((["vendor", "client", "issuer"] as Role[]).map((r) => this.friendbot(kp(r).publicKey())));
+      await Promise.all(ROLES.map((r) => this.friendbot(kp(r).publicKey())));
       s.setup!.funded = true;
     });
 
@@ -662,6 +697,8 @@ export class TestnetChain implements Chain {
           addr(kp("client").publicKey()),
           addr(s.token!),
           xdr.ScVal.scvVec(demoTerms(now).map(termsScVal)),
+          // The neutral party who may rule on a dispute (Option<Address>).
+          optAddr(kp("mediator").publicKey()),
         ],
       });
       let r;
@@ -766,4 +803,4 @@ function errorIn(events: xdr.DiagnosticEvent[], fn?: string, agreementId?: strin
 }
 
 /** Builds the agreement's constructor terms (exported for the offline self-test). */
-export const _internal = { termsScVal, callArgs, hexToBytes };
+export const _internal = { termsScVal, callArgs, hexToBytes, optAddr };

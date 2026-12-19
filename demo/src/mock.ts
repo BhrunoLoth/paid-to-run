@@ -4,7 +4,7 @@
  * click through the whole flow without a network. Nothing here is on chain.
  */
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { ASSET_CODE, DISPUTE_PERIOD, demoTerms } from "./config";
+import { ASSET_CODE, demoTerms, disputePeriod } from "./config";
 import type { PaidToRun } from "../../sdk/src/index";
 import { mockAccess, readAccess } from "./access";
 import { contractError, tokenError } from "./errors";
@@ -19,7 +19,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const LEDGER_SECS = 5;
 
 interface MockAgreement {
-  parties: { vendor: string; client: string; token: string };
+  parties: { vendor: string; client: string; token: string; mediator: string | null };
   milestones: Milestone[];
   accepted: boolean;
   owed: Map<string, bigint>;
@@ -92,8 +92,9 @@ export class MockChain implements Chain {
     if (mine.every((m) => m.released && m.paid === m.terms.amount)) return { state: "Perpetual", until: 0 };
     let out: AccessInfo = { state: "Active", until: 0 };
     for (const m of mine) {
-      // Same skip rule as lib.rs `access`: paid, closed (unless split by the 30-day timeout),
-      // or not delivered on time with the deadline passed.
+      // Same skip rule as lib.rs `access`: paid, closed (unless split by the dispute timeout:
+      // a split both signed or the mediator's ruling lifts it), or not delivered on time with
+      // the deadline passed.
       const closed = this.closed(m);
       if ((m.depositedAt !== 0 && !closed) || (closed && !m.splitByTimeout) || (!m.onTime && now > m.terms.deliverBy)) continue;
       const graceEnd = m.terms.due + m.terms.grace;
@@ -116,7 +117,8 @@ export class MockChain implements Chain {
     a.balances.set(to, (a.balances.get(to) ?? 0n) + amount);
   }
 
-  private apply(id: string, action: Action): void {
+  /** `snap`: what the caller read, for the arguments `accept` restates (token, total, mediator). */
+  private apply(id: string, action: Action, snap?: Snapshot): void {
     const a = this.get(id);
     const now = Math.floor(this.now());
     const ms = a.milestones;
@@ -135,7 +137,7 @@ export class MockChain implements Chain {
       m.paid = m.terms.amount;
       this.payOut(a, id, a.parties.vendor, m.terms.amount);
     };
-    const split = (m: Milestone, toVendor: bigint | null) => {
+    const split = (m: Milestone, toVendor: bigint | null, mediated = false) => {
       if (this.closed(m)) throw err(11);
       if (m.depositedAt === 0) throw err(7);
       const amount = m.terms.amount;
@@ -144,6 +146,7 @@ export class MockChain implements Chain {
       m.released = true;
       m.paid = v;
       m.splitByTimeout = toVendor === null;
+      m.mediated = mediated;
       this.payOut(a, id, a.parties.vendor, v);
       this.payOut(a, id, a.parties.client, amount - v);
     };
@@ -151,6 +154,12 @@ export class MockChain implements Chain {
     switch (action.fn) {
       case "accept":
         if (a.accepted) throw err(6);
+        if (snap) {
+          // lib.rs `accept(token, total, mediator)`: what the client restates must match the terms.
+          const total = snap.milestones.reduce((t, m) => t + m.terms.amount, 0n);
+          const agreed = ms.reduce((t, m) => t + m.terms.amount, 0n);
+          if (snap.parties.token !== a.parties.token || total !== agreed || snap.parties.mediator !== a.parties.mediator) throw err(14);
+        }
         if (ms.some((m) => m.terms.due + m.terms.grace < now)) throw err(19);
         a.accepted = true;
         return;
@@ -194,11 +203,21 @@ export class MockChain implements Chain {
       case "settle":
         split(at(action.index), action.toVendor);
         return;
+      case "mediate": {
+        // lib.rs `mediate`: only the named mediator, only on an open, disputed milestone.
+        if (!a.parties.mediator) throw err(20);
+        const m = at(action.index);
+        if (this.closed(m)) throw err(11);
+        if (m.disputedAt === 0) throw err(21);
+        split(m, action.toVendor, true);
+        return;
+      }
       case "release": {
         const m = at(action.index);
         if (m.deliveredAt === 0) throw err(8);
         if (m.disputedAt !== 0) {
-          if (now < m.disputedAt + DISPUTE_PERIOD) throw err(12);
+          // 30 days, or 60 when a mediator is named (a mediator who never rules can't freeze it).
+          if (now < m.disputedAt + disputePeriod(!!a.parties.mediator)) throw err(12);
           split(m, null);
           return;
         }
@@ -266,7 +285,7 @@ export class MockChain implements Chain {
     };
   }
 
-  async invoke(contractId: string, action: Action, _snap: Snapshot, onPhase: (p: TxPhase) => void): Promise<TxResult> {
+  async invoke(contractId: string, action: Action, snap: Snapshot, onPhase: (p: TxPhase) => void): Promise<TxResult> {
     onPhase("simulating");
     await sleep(this.latency);
     // Simulate on a copy first, exactly like an RPC simulation: errors surface before anything is sent.
@@ -279,7 +298,7 @@ export class MockChain implements Chain {
     };
     this.agreements.set(contractId, copy);
     try {
-      this.apply(contractId, action);
+      this.apply(contractId, action, snap);
     } finally {
       this.agreements.set(contractId, real);
     }
@@ -289,20 +308,21 @@ export class MockChain implements Chain {
     await sleep(this.latency / 2);
     onPhase("confirming");
     await sleep(this.latency);
-    this.apply(contractId, action);
+    this.apply(contractId, action, snap);
     return { hash: randomHex(32), ledger: this.ledger() };
   }
 
   async setup(onStep: (steps: SetupStep[]) => void): Promise<SetupResult> {
     const steps: SetupStep[] = [
-      { id: "keys", label: "Create vendor, client and issuer keys in this browser", state: "todo" },
-      { id: "fund", label: "Fund the three accounts with friendbot", state: "todo" },
+      { id: "keys", label: "Create vendor, client, issuer and mediator keys in this browser", state: "todo" },
+      { id: "fund", label: "Fund the four accounts with friendbot", state: "todo" },
       { id: "issue", label: `Issue ${ASSET_CODE}: trustlines, 1000 to the client`, state: "todo" },
       { id: "sac", label: `Deploy the ${ASSET_CODE} token contract`, state: "todo" },
-      { id: "deploy", label: "Vendor proposes the agreement (deploy with terms)", state: "todo" },
+      { id: "deploy", label: "Vendor proposes the agreement (deploy with terms, naming the mediator)", state: "todo" },
     ];
     const vendor = Keypair.random().publicKey();
     const client = Keypair.random().publicKey();
+    const mediator = Keypair.random().publicKey();
     const token = fakeContractId();
     const contractId = fakeContractId();
     for (const s of steps) {
@@ -316,13 +336,13 @@ export class MockChain implements Chain {
     onStep(steps.map((x) => ({ ...x })));
     const now = Math.floor(this.now());
     this.agreements.set(contractId, {
-      parties: { vendor, client, token },
+      parties: { vendor, client, token, mediator },
       accepted: false,
       owed: new Map(),
       balances: new Map([[client, 1000n * 10_000_000n]]),
       milestones: demoTerms(now).map(fresh),
     });
-    this.state.addresses = { vendor, client };
+    this.state.addresses = { vendor, client, mediator };
     this.state.contractId = contractId;
     this.state.token = token;
     return { contractId, token };
@@ -345,7 +365,8 @@ export class MockChain implements Chain {
     const support = fresh({ module: "support", amount: 300n * U, due: now - 6 * DAY, grace: 3 * DAY, deliverBy: now - 2 * DAY, review: 2 * DAY });
     Object.assign(support, { deliveredAt: now - 9 * DAY, deliverable: randomHex(32), onTime: true });
     this.agreements.set(id, {
-      parties: { vendor, client, token: fakeContractId() },
+      // Deployed before mediators existed: none named.
+      parties: { vendor, client, token: fakeContractId(), mediator: null },
       accepted: true,
       owed: new Map(),
       balances: new Map([[client, 0n], [vendor, 1200n * U]]),
@@ -367,6 +388,7 @@ function fresh(t: TermsInput): Milestone {
     refunded: false,
     paid: 0n,
     splitByTimeout: false,
+    mediated: false,
   };
 }
 

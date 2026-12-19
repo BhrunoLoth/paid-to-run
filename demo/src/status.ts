@@ -1,5 +1,6 @@
 /** Plain-language status of a milestone, derived from what the contract returns. */
-import { DISPUTE_PERIOD } from "./config";
+import { ASSET_CODE, disputePeriod } from "./config";
+import { fmtAmount } from "./format";
 import type { Milestone } from "./types";
 
 export type Phase = "deposit" | "delivery" | "review" | "paid";
@@ -26,23 +27,33 @@ export function reviewEnds(m: Milestone): number {
   return Math.max(m.deliveredAt, paid) + m.terms.review;
 }
 
-export const FORCED_SPLIT_LABEL = "Split in half after 30 days (module read-only)";
+/** Days a dispute may stay open before the half split: 30, or 60 when the terms name a mediator. */
+export const disputeDays = (hasMediator: boolean) => disputePeriod(hasMediator) / 86_400;
 
-export function milestoneStatus(m: Milestone, now: number): MilestoneStatus {
+export const forcedSplitLabel = (hasMediator: boolean) => `Split in half after ${disputeDays(hasMediator)} days (module read-only)`;
+
+/** "Decided by the mediator: 200 PTRUSD to vendor, 100 back to client" */
+export function mediatedLabel(m: Milestone): string {
+  return `Decided by the mediator: ${fmtAmount(m.paid)} ${ASSET_CODE} to vendor, ${fmtAmount(m.terms.amount - m.paid)} back to client`;
+}
+
+/** `hasMediator`: the agreement names a mediator (the dispute period is then 60 days, not 30). */
+export function milestoneStatus(m: Milestone, now: number, hasMediator = false): MilestoneStatus {
   const deposited = m.depositedAt !== 0;
   const delivered = m.deliveredAt !== 0;
   if (m.refunded) return { label: "Refunded to the client", tone: "neutral", phase: "paid", closed: true };
   if (m.released) {
+    if (m.mediated) return { label: mediatedLabel(m), tone: m.paid === m.terms.amount ? "good" : "neutral", phase: "paid", closed: true };
     if (m.paid === m.terms.amount) return { label: "Paid to the vendor", tone: "good", phase: "paid", closed: true };
-    if (m.splitByTimeout) return { label: FORCED_SPLIT_LABEL, tone: "bad", phase: "paid", closed: true };
+    if (m.splitByTimeout) return { label: forcedSplitLabel(hasMediator), tone: "bad", phase: "paid", closed: true };
     return { label: "Split by agreement (both signed)", tone: "neutral", phase: "paid", closed: true };
   }
   if (m.disputedAt) {
     return {
-      label: "Disputed",
+      label: hasMediator ? "Disputed: the mediator can decide" : "Disputed",
       tone: "bad",
       phase: "review",
-      until: m.disputedAt + DISPUTE_PERIOD,
+      until: m.disputedAt + disputePeriod(hasMediator),
       untilLabel: "half-and-half split in",
       closed: false,
     };
@@ -68,14 +79,18 @@ export function milestoneStatus(m: Milestone, now: number): MilestoneStatus {
 }
 
 /** The one thing that moves this milestone forward, in the vendor's words. */
-export function nextStep(m: Milestone, accepted: boolean, now: number, amount: string): string | null {
+export function nextStep(m: Milestone, accepted: boolean, now: number, amount: string, hasMediator = false): string | null {
   if (!accepted) return "Next: the client accepts the terms. Until then nothing is restricted.";
   if (m.released || m.refunded) return null;
   const deposited = m.depositedAt !== 0;
   const delivered = m.deliveredAt !== 0;
   if (m.disputedAt) {
-    if (now >= m.disputedAt + DISPUTE_PERIOD) return "Next: 30 days passed without a deal. Anyone can release: the deposit splits in half and the module stays read-only.";
-    return "Next: deliver a fix the client approves, or agree a split both sign. After 30 days without a deal it splits in half.";
+    const days = disputeDays(hasMediator);
+    if (now >= m.disputedAt + disputePeriod(hasMediator))
+      return `Next: ${days} days passed without a ${hasMediator ? "deal or a ruling" : "deal"}. Anyone can release: the deposit splits in half and the module stays read-only.`;
+    if (hasMediator)
+      return `Next: deliver a fix the client approves, agree a split both sign, or the mediator decides. Without a ruling, after ${days} days it splits in half and the module stays read-only.`;
+    return `Next: deliver a fix the client approves, or agree a split both sign. After ${days} days without a deal it splits in half and the module stays read-only.`;
   }
   if (deposited && delivered) {
     if (now < reviewEnds(m)) return "Next: the client approves this delivery, or the review window ends in silence and you release the payment.";

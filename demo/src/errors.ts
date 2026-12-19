@@ -21,6 +21,8 @@ export const ERROR_NAMES: Record<number, string> = {
   17: "UnsupportedToken",
   18: "Underfunded",
   19: "TermsExpired",
+  20: "NoMediator",
+  21: "NotDisputed",
 };
 
 const DEFAULT_MESSAGES: Record<string, string> = {
@@ -37,19 +39,21 @@ const DEFAULT_MESSAGES: Record<string, string> = {
   Closed: "This milestone is already closed.",
   Disputed: "This delivery is disputed.",
   WrongDeliverable: "That hash isn't the latest delivery. Approve the hash the vendor delivered last.",
-  TermsMismatch: "The token or the total doesn't match the agreement.",
+  TermsMismatch: "The token, the total or the mediator doesn't match the agreement.",
   TooLate: "The review window is over, so it's too late to dispute.",
   NothingOwed: "Nothing is waiting to be withdrawn for this address.",
   UnsupportedToken: "The token must be a Stellar Asset Contract.",
   Underfunded: "The contract holds less than it has to pay out (the token's issuer clawed funds back), so nothing was paid.",
   TermsExpired: "A payment deadline in these terms has already passed, grace included. The vendor has to extend it or propose new terms.",
+  NoMediator: "This agreement names no mediator, so nobody can rule on a dispute.",
+  NotDisputed: "Only a disputed delivery can be ruled on.",
 };
 
 /** Messages that depend on which function failed. */
 const BY_FN: Record<string, Record<string, string>> = {
   release: {
     TooEarly: "Review window still open. Release works once it ends without a dispute.",
-    Disputed: "Disputed: the deposit waits for an approval, a split both sign, or the 30-day half split.",
+    Disputed: "Disputed: the deposit waits for an approval, a split both sign, the mediator's decision, or the half split after 30 days (60 with a mediator).",
     NotDeposited: "Nothing to release: this milestone isn't deposited yet.",
   },
   refund: {
@@ -59,6 +63,7 @@ const BY_FN: Record<string, Record<string, string>> = {
   dispute: { Disputed: "This delivery is already disputed." },
   extend: { InvalidTerms: "The new due date must be later than the current one.", AlreadyPaid: "Already deposited: there's nothing to extend." },
   settle: { InvalidTerms: "The vendor's share must be between 0 and the milestone amount." },
+  mediate: { InvalidTerms: "The vendor's share must be between 0 and the milestone amount." },
   deposit: { AlreadyPaid: "This milestone is already deposited." },
   accept: {
     TermsExpired: "These terms expired: a payment deadline and its grace already passed. The vendor can extend the due date, or start a new demo agreement.",

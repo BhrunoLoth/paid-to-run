@@ -20,9 +20,12 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 
-const shot = async (name, settle = 1500) => {
+// Error toasts stay 6.5 s: a toast from an earlier step (the deliberate early release) would sit
+// over the next state's screenshot, so state shots clear them; `keepToasts` is for shots of a toast.
+const shot = async (name, settle = 1500, { keepToasts = false } = {}) => {
   await page.evaluate(() => document.querySelectorAll(".pane").forEach((p) => (p.scrollTop = 0)));
-  await page.waitForTimeout(settle); // let the state-change pulse and toasts settle
+  await page.waitForTimeout(settle); // let the state-change pulse settle
+  if (!keepToasts) await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
   await page.screenshot({ path: `${out}/${name}.png` });
   console.log("shot", name);
 };
@@ -33,6 +36,20 @@ const click = async (sel) => {
 const clock = (s) => page.evaluate((s) => { window.__ptr.chain.advance(s); return window.__ptr.refresh(); }, s);
 const accessOf = (m) => page.evaluate((m) => window.__ptr.snap()?.access[m]?.state, m);
 const firstLog = () => page.locator("#log-list li").first().innerText();
+const msOf = (i) => page.evaluate((i) => { const m = window.__ptr.snap().milestones[i]; return { released: m.released, paid: String(m.paid), forced: m.splitByTimeout, mediated: m.mediated }; }, i);
+const balances = () => page.evaluate(() => { const b = window.__ptr.snap().balances; return { vendor: String(b.vendor), client: String(b.client), contract: String(b.contract) }; });
+const U = 10_000_000n;
+const dlgSubmit = async () => { await page.waitForSelector("dialog[open]"); await click('dialog [type="submit"]'); await idle(); };
+const deliver = async (i) => { await click(`[data-act="deliver"][data-index="${i}"]`); await dlgSubmit(); };
+const dispute = async (i) => { await click(`[data-act="dispute"][data-index="${i}"]`); await dlgSubmit(); };
+/** Opens the mediator's dialog, sets the vendor's share (whole PTRUSD), signs. */
+const mediate = async (i, toVendor) => {
+  await click(`[data-act="mediate"][data-index="${i}"]`);
+  await page.waitForSelector("dialog[open]");
+  await page.locator('dialog input[name="v"]').fill(String(toVendor));
+  await click('dialog [type="submit"]');
+  await idle();
+};
 const newAgreement = async () => {
   await click('.tb-right [data-act="setup"]');
   if (await page.locator("dialog[open]").count()) await click('dialog [type="submit"]');
@@ -76,7 +93,7 @@ expect(/client approves this delivery/.test(await page.locator('.ms[data-ms="1"]
 await click('[data-act="release"][data-index="1"]');
 await idle();
 expect(/Review window still open/.test(await firstLog()), "release too early shows a human error");
-await shot("05-too-early");
+await shot("05-too-early", 1500, { keepToasts: true });
 await click('[data-act="approve"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
@@ -108,15 +125,24 @@ await shot("09-paid-back", 600);
 await page.waitForTimeout(6200);
 expect((await page.locator("#mod-inventory .b-paid").count()) === 0, "the green banner goes away after 6 s");
 
-// Deliver, dispute, and nobody settles: after 30 days the half split leaves the module read-only
-await click('[data-act="deliver"][data-index="0"]');
-await page.waitForSelector("dialog[open]");
-await click('dialog [type="submit"]');
-await idle();
+// The demo agreement names a mediator.
+expect(/Mediator\s+G\S+\s+rules on disputes/.test(await page.locator(".deal-med").innerText()), "vendor summary names the mediator");
+expect((await page.evaluate(() => !!window.__ptr.snap().parties.mediator)) === true, "the agreement names a mediator");
+
+// Deliver, dispute, nobody settles and the mediator never rules: after 60 days the half split leaves the module read-only
+await deliver(0);
+expect((await page.locator(".med").count()) === 0, "no mediator panel before a dispute");
 await click('[data-act="dispute"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
+const dTxt = await page.locator("dialog").innerText();
+expect(/mediator named in the terms decides/.test(dTxt) && /after 60 days it is split in half and the module stays read-only/.test(dTxt), "dispute dialog: the mediator can decide, else half split after 60 days (read-only)");
 await click('dialog [type="submit"]');
 await idle();
+const medBox = page.locator('.ms[data-ms="0"] .med');
+expect(await medBox.isVisible(), "a disputed milestone shows the Mediator panel");
+expect((await medBox.locator(".signs-as").innerText()) === "signs as Mediator", "mediator action says 'signs as Mediator'");
+expect(/after 60 days it splits in half and the module stays read-only/.test(await medBox.innerText()), "mediator panel: without a ruling, half split after 60 days");
+expect(/Disputed: the mediator can decide/.test(await page.locator(".bill-row").first().innerText()), "client billing says the mediator can decide");
 await shot("10-disputed");
 await click('[data-act="settle"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
@@ -125,12 +151,17 @@ await page.keyboard.press("Escape");
 await clock(31 * 86400);
 await click('[data-act="release"][data-index="0"]');
 await idle();
-const ms0 = await page.evaluate(() => { const m = window.__ptr.snap().milestones[0]; return { released: m.released, paid: String(m.paid), forced: m.splitByTimeout }; });
-expect(ms0.released && ms0.paid === "1500000000" && ms0.forced, "dispute splits half-and-half after 30 days (split_by_timeout)");
+expect(/Disputed: the deposit waits/.test(await firstLog()) && !(await msOf(0)).released, "with a mediator, 31 days aren't enough: release is refused (Disputed)");
+await clock(30 * 86400);
+await click('[data-act="release"][data-index="0"]');
+await idle();
+const ms0 = await msOf(0);
+expect(ms0.released && ms0.paid === "1500000000" && ms0.forced && !ms0.mediated, "with a mediator, the dispute splits half-and-half after 60 days (split_by_timeout)");
 expect((await accessOf("inventory")) === "ReadOnly", "forced split leaves inventory read-only (half paid isn't paid)");
-expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "Split in half after 30 days (module read-only)", "vendor sees 'Split in half after 30 days (module read-only)'");
-expect(/split in half after a dispute/.test(await page.locator("#mod-inventory .b-ro").innerText()), "client banner explains the forced split");
+expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "Split in half after 60 days (module read-only)", "vendor sees 'Split in half after 60 days (module read-only)'");
+expect(/split in half after a dispute nobody settled or ruled on/.test(await page.locator("#mod-inventory .b-ro").innerText()), "client banner explains the forced split");
 expect((await add.getAttribute("title")) === "Locked: the payment was split in half", "Add item explains the forced-split lock");
+expect((await medBox.count()) === 0, "the mediator panel goes away once the milestone is closed");
 await shot("12-forced-split-readonly");
 
 // Narrow screen: billing right under the module chips, SKU and Metal hidden
@@ -143,6 +174,99 @@ expect(!(await page.locator("#mod-inventory th.c-sku").isVisible()) && !(await p
 await page.screenshot({ path: `${out}/13-mobile.png`, fullPage: true });
 console.log("shot 13-mobile");
 await page.setViewportSize({ width: 1440, height: 900 });
+
+// The mediator rules: any split, signed by the mediator alone; the restriction lifts
+await newAgreement();
+{
+  // accept restates the mediator: a client who read "no mediator" can't accept terms that name one
+  const err = await page.evaluate(async () => {
+    const s = window.__ptr.snap();
+    try { await window.__ptr.chain.invoke(s.contractId, { fn: "accept" }, { ...s, parties: { ...s.parties, mediator: null } }, () => {}); return "accepted"; } catch (e) { return e.errorName; }
+  });
+  expect(err === "TermsMismatch", "accept restating a different mediator fails with TermsMismatch");
+}
+expect(/the mediator \(G.+, who decides a dispute\)/.test(await page.locator(".accept").innerText()), "accept text says the client restates the mediator");
+await click('[data-act="accept"]');
+await idle();
+await page.evaluate(() => window.__ptr.send({ fn: "mediate", index: 0, toVendor: 0n }));
+expect(/Only a disputed delivery can be ruled on/.test(await firstLog()), "a ruling on a milestone that isn't disputed fails (NotDisputed)");
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+await deliver(0);
+await dispute(0);
+await click('[data-act="mediate"][data-index="0"]');
+await page.waitForSelector("dialog[open]");
+expect((await page.locator('dialog input[name="v"]').inputValue()) === "150", "mediator dialog defaults to half (150 to the vendor)");
+expect((await page.locator("#dlg-split").innerText()) === "Mediator decides: 150 to vendor, 150 back to client", "mediator dialog says 'Mediator decides: 150 to vendor, 150 back to client'");
+await page.locator('dialog input[name="v"]').fill("200");
+expect((await page.locator("#dlg-split").innerText()) === "Mediator decides: 200 to vendor, 100 back to client", "mediator dialog follows the amount");
+await shot("19-mediator-dialog", 300);
+await click('dialog [type="submit"]');
+await idle();
+const r0 = await msOf(0);
+expect(r0.released && r0.mediated && !r0.forced && r0.paid === String(200n * U), "the ruling closes the milestone: 200 to the vendor, mediated");
+const b0 = await balances();
+expect(b0.vendor === String(200n * U) && b0.client === String(800n * U) && b0.contract === "0", "balances after the ruling: vendor 200, client 800 (100 back), contract 0");
+const ruled = "Decided by the mediator: 200 PTRUSD to vendor, 100 back to client";
+expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === ruled, `vendor sees '${ruled}'`);
+expect((await page.locator(".bill-row").first().innerText()).includes(ruled), "the client's billing shows the ruling too");
+expect(/^[\s\S]*Mediator[\s\S]*Decide inventory dispute: 200 to vendor/.test(await firstLog()), "the log names the Mediator as the signer");
+expect((await accessOf("inventory")) === "Active", "after a partial ruling inventory is Active, not Perpetual");
+await clock(400); // past inventory's due date and grace: the ruling closed it, nothing is owed
+expect((await accessOf("inventory")) === "Active", "the ruling lifts the restriction (still Active past due + grace)");
+await shot("20-mediator-ruled");
+// A full ruling for the vendor: the module is paid in full, so Perpetual
+await click('[data-act="deposit"][data-index="1"]');
+await idle();
+await deliver(1);
+await dispute(1);
+// Mobile: the mediator panel fits a narrow screen
+await page.setViewportSize({ width: 375, height: 812 });
+await page.waitForTimeout(300);
+const medM = page.locator('.ms[data-ms="1"] .med');
+await medM.scrollIntoViewIfNeeded();
+const mb = await medM.boundingBox();
+const bb = await page.locator('.ms[data-ms="1"] [data-act="mediate"]').boundingBox();
+expect(mb && bb && mb.x >= 0 && mb.x + mb.width <= 375 && bb.x + bb.width <= 375, "mobile: the mediator panel and its button fit the screen");
+await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+await page.screenshot({ path: `${out}/21-mediator-mobile.png` });
+console.log("shot 21-mediator-mobile");
+await page.setViewportSize({ width: 1440, height: 900 });
+await page.waitForTimeout(300);
+await mediate(1, 400);
+const r1 = await msOf(1);
+expect(r1.mediated && r1.paid === String(400n * U), "full ruling: 400 to the vendor");
+expect((await accessOf("reports")) === "Perpetual", "a ruling that pays the vendor in full makes reports Perpetual");
+expect((await page.locator('.ms[data-ms="1"] .status-label').innerText()) === "Decided by the mediator: 400 PTRUSD to vendor, 0 back to client", "full ruling label");
+await shot("22-mediator-full-perpetual");
+
+// No mediator in the terms: the 30-day half split, and nobody can rule
+await newAgreement();
+await page.evaluate(() => { const s = window.__ptr.snap(); window.__ptr.chain.agreements.get(s.contractId).parties.mediator = null; return window.__ptr.refresh(); });
+expect(/No mediator/.test(await page.locator(".deal-med").innerText()), "an agreement without a mediator says 'No mediator'");
+expect(/and the mediator \(none\)/.test(await page.locator(".accept").innerText()), "accept text: the mediator restated is none");
+await click('[data-act="accept"]');
+await idle();
+expect((await page.evaluate(() => window.__ptr.snap().accepted)) === true, "accept restating no mediator works");
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+await deliver(0);
+await click('[data-act="dispute"][data-index="0"]');
+await page.waitForSelector("dialog[open]");
+expect(/30 days pass without a deal and it is split in half \(the module stays read-only\)/.test(await page.locator("dialog").innerText()), "dispute dialog without a mediator: 30 days");
+await click('dialog [type="submit"]');
+await idle();
+expect((await page.locator(".med").count()) === 0, "no mediator: no Mediator panel on a dispute");
+await page.evaluate(() => window.__ptr.send({ fn: "mediate", index: 0, toVendor: 0n }));
+expect(/names no mediator/.test(await firstLog()), "a ruling without a mediator fails (NoMediator)");
+await clock(31 * 86400);
+await click('[data-act="release"][data-index="0"]');
+await idle();
+const n0 = await msOf(0);
+expect(n0.released && n0.paid === "1500000000" && n0.forced && !n0.mediated, "dispute splits half-and-half after 30 days (split_by_timeout)");
+expect((await accessOf("inventory")) === "ReadOnly", "no mediator: forced split leaves inventory read-only");
+expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "Split in half after 30 days (module read-only)", "vendor sees 'Split in half after 30 days (module read-only)'");
+await shot("23-no-mediator-30d");
 
 // Errors from the token and from the new contract rules
 await newAgreement();
@@ -167,6 +291,7 @@ await page.evaluate(() => window.__ptr.open(window.__ptr.seedCongress()));
 await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("stream"), null, { timeout: 5000 });
 expect((await page.locator(".mod.generic").count()) === 2 && (await page.locator("#mod-inventory").count()) === 0, "unknown modules get generic cards, no shop tables");
 expect((await accessOf("stream")) === "Perpetual" && (await accessOf("support")) === "ReadOnly", "congress case: stream Perpetual, support ReadOnly");
+expect(/No mediator/.test(await page.locator(".deal-med").innerText()), "congress case (no mediator) renders with 'No mediator'");
 expect(await page.locator('[data-act="mine"]').isVisible(), "an agreement opened by ID offers 'Back to my agreement'");
 expect(await page.locator('[data-act="approve"], [data-act="deposit"]').first().isDisabled({ timeout: 2000 }).catch(() => true), "opened by ID: client actions are view only");
 await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
@@ -210,10 +335,26 @@ if (process.env.OFFLINE_CHECK !== "0") {
   const err = await p2.locator(".setup-err").innerText();
   expect(/Can't reach Stellar testnet/.test(err), `testnet setup offline fails clearly: "${err}"`);
   const keys = await p2.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet") ?? "{}"));
-  expect(!!keys.keys?.vendor && !!keys.keys?.client && !!keys.keys?.issuer, "keys were created and kept for a retry");
+  expect(!!keys.keys?.vendor && !!keys.keys?.client && !!keys.keys?.issuer && !!keys.keys?.mediator, "keys (vendor, client, issuer, mediator) were created and kept for a retry");
   expect((await p2.locator('.overlay [data-act="setup"]').innerText()) === "Retry setup", "failed setup offers 'Retry setup'");
   await p2.screenshot({ path: `${out}/15-testnet-offline-setup.png` });
   console.log("shot 15-testnet-offline-setup");
+  // A setup that stopped part-way before mediators existed: Resume keeps its keys, adds the mediator's and funds it.
+  const old = {
+    keys: { vendor: keys.keys.vendor, client: keys.keys.client, issuer: keys.keys.issuer },
+    addresses: { vendor: keys.addresses.vendor, client: keys.addresses.client, issuer: keys.addresses.issuer },
+    setup: { startedAt: 1, funded: true },
+  };
+  await p2.evaluate((s) => localStorage.setItem("paid-to-run-demo:testnet", JSON.stringify(s)), old);
+  await p2.goto(base);
+  expect((await p2.locator('.overlay [data-act="setup"]').innerText()) === "Resume setup", "an older part-way setup offers 'Resume setup'");
+  await p2.locator('.overlay [data-act="setup"]').click();
+  await p2.waitForSelector(".setup-err", { timeout: 30000 });
+  const resumed = await p2.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet") ?? "{}"));
+  expect(
+    resumed.keys.vendor === old.keys.vendor && resumed.keys.client === old.keys.client && resumed.keys.issuer === old.keys.issuer && !!resumed.keys.mediator && resumed.setup.funded === false,
+    "resume keeps the vendor, client and issuer keys, adds a mediator key and funds again",
+  );
   await p2.close();
 
   // ?id= never replaces the visitor's own agreement, and a hung RPC ends in a clear error.
@@ -243,6 +384,7 @@ if (process.env.OFFLINE_CHECK !== "0") {
   expect((await p3.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet")).keys.vendor)) === keys.keys.vendor, "cancel keeps the keys");
   await p3.locator('.tb-right [data-act="keys"]').click();
   expect((await p3.locator("dialog").innerText()).includes(OWN), "the Keys dialog shows the full ID of the visitor's own agreement");
+  expect(/mediator\s+G[A-Z2-7]{55}/i.test(await p3.locator("dialog").innerText()), "the Keys dialog lists the mediator key");
   await p3.close();
 
   // A contract that answers, but isn't an agreement: a plain message, not a raw HostError.

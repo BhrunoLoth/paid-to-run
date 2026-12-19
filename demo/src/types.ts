@@ -1,5 +1,6 @@
 export type AccessState = "Active" | "Grace" | "ReadOnly" | "Perpetual";
-export type Role = "vendor" | "client" | "issuer";
+/** `mediator`: the neutral party the terms may name to rule on disputes (optional). */
+export type Role = "vendor" | "client" | "issuer" | "mediator";
 
 export interface AccessInfo {
   state: AccessState;
@@ -35,12 +36,16 @@ export interface Milestone {
   paid: bigint;
   /** Closed by the half-and-half split after an unresolved dispute: the module stays restricted. */
   splitByTimeout: boolean;
+  /** Closed by the mediator's ruling (`mediate`): like a split both sign, it lifts the restriction. */
+  mediated: boolean;
 }
 
 export interface Parties {
   vendor: string;
   client: string;
   token: string;
+  /** The mediator named in the terms, null if none (or an agreement deployed before mediators existed). */
+  mediator: string | null;
 }
 
 /** Everything both panes show, read from one ledger. */
@@ -70,6 +75,7 @@ export type Action =
   | { fn: "release"; index: number }
   | { fn: "extend"; index: number; newDue: number }
   | { fn: "settle"; index: number; toVendor: bigint }
+  | { fn: "mediate"; index: number; toVendor: bigint }
   | { fn: "withdraw"; to: "vendor" | "client" };
 
 export type TxPhase = "simulating" | "signing" | "sending" | "confirming";

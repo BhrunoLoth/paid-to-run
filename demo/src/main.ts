@@ -3,7 +3,7 @@ import "@fontsource-variable/fraunces";
 import "./style.css";
 
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { ASSET_CODE, POLL_MS } from "./config";
+import { ASSET_CODE, POLL_MS, disputePeriod } from "./config";
 import { writable } from "./access";
 import { RPC_TIMEOUT_MS, TestnetChain, sourceRole, withTimeout, type Chain } from "./chain";
 import { MockChain } from "./mock";
@@ -89,6 +89,7 @@ function canSign(role: Role): boolean {
   const secret = chain.state.keys[role];
   if (!secret) return false;
   if (!snap || role === "issuer") return true;
+  // The mediator signs only for the agreement that names its key.
   return Keypair.fromSecret(secret).publicKey() === snap.parties[role];
 }
 
@@ -210,7 +211,7 @@ function clockView(): string {
     ${[1, 10, 60].map((x) => `<button class="seg ${sp === x ? "on" : ""}" data-clock="speed" data-x="${x}" title="Clock speed">×${x}</button>`).join("")}
     <button class="seg" data-clock="adv" data-s="60" title="Jump the clock 1 minute forward">+1m</button>
     <button class="seg" data-clock="adv" data-s="86400" title="Jump the clock 1 day forward">+1d</button>
-    <button class="seg" data-clock="adv" data-s="2678400" title="Jump 31 days: past the 30-day dispute period">+31d</button>
+    <button class="seg" data-clock="adv" data-s="2678400" title="Jump 31 days: a dispute splits in half after 30 days (60 with a mediator)">+31d</button>
   </div>`;
 }
 
@@ -302,6 +303,8 @@ function describe(a: Action, s: Snapshot): { actor: string; label: string } {
       return { actor: "Vendor", label: `Extend ${mod} due to ${fmtDate(a.newDue)}` };
     case "settle":
       return { actor: "Vendor + client", label: `Split ${mod} by agreement: ${fmtAmount(a.toVendor)} to vendor` };
+    case "mediate":
+      return { actor: "Mediator", label: `Decide ${mod} dispute: ${fmtAmount(a.toVendor)} to vendor` };
     case "withdraw":
       return { actor: "Anyone", label: `Withdraw what the ${a.to} is owed` };
   }
@@ -398,9 +401,13 @@ const val = (f: HTMLFormElement, name: string) => (f.elements.namedItem(name) as
 
 function disputeDialog(index: number): void {
   const m = snap!.milestones[index];
+  const med = !!snap!.parties.mediator;
+  const days = disputePeriod(med) / 86_400;
   dialog({
     title: `Dispute the ${m.terms.module} delivery`,
-    body: `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or 30 days pass without a deal and it is split in half.</p>`,
+    body: med
+      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half and the module stays read-only.</p>`
+      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half (the module stays read-only).</p>`,
     submit: "Sign and dispute",
     danger: true,
     onSubmit: () => {
@@ -522,6 +529,36 @@ function settleDialog(index: number): void {
   });
 }
 
+/** The mediator's ruling: any split of the deposit, signed by the mediator alone. */
+function mediateDialog(index: number): void {
+  const m = snap!.milestones[index];
+  const total = Number(fmtAmount(m.terms.amount).replace(/,/g, ""));
+  dialog({
+    title: `Mediator decides the ${m.terms.module} dispute`,
+    body: `<p class="muted">As the neutral party named in the terms, you divide the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit and the milestone closes. Like a split both sides sign, the ruling lifts the restriction; the module is "Yours for good" only if the vendor gets it all. ${
+      canSign("mediator") ? "" : "<b>Needs the mediator's key, which isn't in this browser.</b>"
+    }</p>
+      <label class="fld"><span>To the vendor (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
+      <input type="range" name="r" min="0" max="${total}" step="1" value="${total / 2}" aria-label="Vendor share">
+      <p class="split" id="dlg-split"></p>`,
+    submit: "Sign as mediator and decide",
+    onInput: (f) => {
+      const vEl = f.elements.namedItem("v") as HTMLInputElement;
+      const rEl = f.elements.namedItem("r") as HTMLInputElement;
+      if (document.activeElement === rEl) vEl.value = rEl.value;
+      else rEl.value = vEl.value;
+      const v = Math.min(total, Math.max(0, Number(vEl.value) || 0));
+      document.getElementById("dlg-split")!.innerHTML = `Mediator decides: <b>${v}</b> to vendor, <b>${+(total - v).toFixed(7)}</b> back to client`;
+    },
+    onSubmit: (f) => {
+      if (!canSign("mediator")) return "A ruling needs the mediator's signature.";
+      const toVendor = parseAmount(val(f, "v") || "0");
+      if (toVendor > m.terms.amount) return `The vendor's share can be at most ${fmtAmount(m.terms.amount)}.`;
+      void send({ fn: "mediate", index, toVendor });
+    },
+  });
+}
+
 function openDialog(): void {
   dialog({
     title: "Open an existing agreement",
@@ -556,7 +593,7 @@ function openAgreement(id: string | null): void {
 
 function keysDialog(): void {
   const s = chain.state;
-  const roles: Role[] = ["vendor", "client", "issuer"];
+  const roles: Role[] = ["vendor", "client", "issuer", "mediator"];
   const rows = roles
     .filter((r) => s.addresses[r])
     .map(
@@ -594,7 +631,7 @@ function resetDialog(): void {
 
 function confirmNewAgreement(): void {
   const s = chain.state;
-  const hasKeys = !MOCK && !!(s.keys.vendor || s.keys.client || s.keys.issuer);
+  const hasKeys = !MOCK && !!(s.keys.vendor || s.keys.client || s.keys.issuer || s.keys.mediator);
   // A setup that stopped part-way resumes with the same keys: nothing is lost, no need to ask.
   const resume = hasKeys && !s.contractId;
   if (resume || (!hasKeys && !s.contractId && !openedId)) {
@@ -718,6 +755,9 @@ function onAct(act: string, index: number): void {
       break;
     case "settle":
       if (m) settleDialog(index);
+      break;
+    case "mediate":
+      if (m) mediateDialog(index);
       break;
   }
 }

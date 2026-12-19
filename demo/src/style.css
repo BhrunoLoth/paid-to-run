@@ -30,6 +30,8 @@
   --ro: #f2707f;
   --perp: #b9a5ff;
   --info: #8fb0ff;
+  /* the neutral mediator named in the terms */
+  --med: #7fd3c8;
 
   --sans: "Instrument Sans Variable", "Instrument Sans", system-ui, sans-serif;
   --serif: "Fraunces Variable", "Fraunces", Georgia, serif;
@@ -228,6 +230,9 @@ body.no-agreement .pane > :not(.pane-head):not(.erp-head) { opacity: .5; }
 .deal-state { margin-top: 8px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
 .deal-state.ok { color: var(--v-muted); }
 .deal-state.ok svg { color: var(--active); }
+.deal-med { margin-top: 8px; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.deal-med svg, .med-head svg { width: 15px; height: 15px; color: var(--med); flex: none; }
+.deal-med code { color: var(--v-text); }
 .owed { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--grace) 40%, transparent); background: color-mix(in srgb, var(--grace) 8%, transparent); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 .ms-list { padding: 10px 14px 14px; display: grid; gap: 10px; }
@@ -275,6 +280,16 @@ body.no-agreement .pane > :not(.pane-head):not(.erp-head) { opacity: .5; }
 .next { margin: 0 0 9px; font-size: 13px; color: var(--v-text); padding: 6px 10px; border-radius: var(--r-s); background: color-mix(in srgb, var(--tone, var(--info)) 9%, transparent); border-left: 2px solid var(--tone, var(--info)); }
 .help { margin-top: 8px; font-size: 12.5px; color: var(--v-muted); line-height: 1.45; }
 .help b { color: var(--v-text); font-weight: 600; }
+
+/* The mediator: a third party, so its box sits apart from the vendor's own actions. */
+.med { margin: 0 0 10px; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--med) 40%, var(--v-line)); background: color-mix(in srgb, var(--med) 6%, transparent); }
+.med-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 13px; }
+.med-head b { font-weight: 650; }
+.med-head code { margin-left: auto; color: var(--v-muted); font-size: 12px; }
+.med p { margin-top: 5px; font-size: 12.5px; color: var(--v-muted); line-height: 1.45; }
+.med .cd { color: var(--v-text); font-variant-numeric: tabular-nums; }
+.med .actions { margin-top: 8px; }
+.med .signs-as { border-color: color-mix(in srgb, var(--med) 45%, var(--v-line)); }
 
 /* --------------------------------------------------------- client pane */
 .client {
@@ -450,7 +465,7 @@ dialog::backdrop { background: rgba(8, 11, 18, .6); backdrop-filter: blur(3px); 
 .opts label:has(input:checked) { border-color: var(--v-accent); color: var(--v-accent); }
 input[type="range"] { width: 100%; accent-color: var(--v-accent); }
 .split b { font-variant-numeric: tabular-nums; }
-.keyrow { display: grid; grid-template-columns: 56px 1fr; gap: 4px 10px; align-items: start; }
+.keyrow { display: grid; grid-template-columns: 70px 1fr; gap: 4px 10px; align-items: start; }
 .keyrow b { font-weight: 600; text-transform: capitalize; }
 .keyrow code { word-break: break-all; }
 .keyrow details { grid-column: 2; font-size: 12.5px; color: var(--v-muted); }

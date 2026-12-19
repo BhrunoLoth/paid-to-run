@@ -1,10 +1,10 @@
 /** HTML for each part of the page. Pure functions of the current view state. */
 import { writable } from "./access";
-import { ASSET_CODE } from "./config";
+import { ASSET_CODE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
-import { milestoneStatus, nextStep, reviewEnds, type Phase } from "./status";
+import { disputeDays, milestoneStatus, nextStep, reviewEnds, type Phase } from "./status";
 import type { AccessInfo, AccessState, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
@@ -38,6 +38,7 @@ export const icon = {
   check: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   out: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h4v4M13 3 7 9M11 10v3H3V5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   infinity: `<svg viewBox="0 0 20 12" aria-hidden="true"><path d="M5 2.5C2.5 2.5 1.5 4.5 1.5 6s1 3.5 3.5 3.5C8 9.5 12 2.5 15 2.5c2.5 0 3.5 2 3.5 3.5s-1 3.5-3.5 3.5C12 9.5 8 2.5 5 2.5Z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`,
+  scale: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M5 14h6M3 4.5h10M3 4.5 1.2 9h3.6L3 4.5Zm10 0L11.2 9h3.6L13 4.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
   download: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3L8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
@@ -57,7 +58,7 @@ function btn(v: ViewState, act: string, label: string, opts: { index?: number; r
   const role = opts.role;
   const signable =
     role === "any"
-      ? (["vendor", "client", "issuer"] as Role[]).some(v.canSign)
+      ? (["vendor", "client", "issuer", "mediator"] as Role[]).some(v.canSign)
       : role === "both"
         ? v.canSign("vendor") && v.canSign("client")
         : role
@@ -134,7 +135,8 @@ function field(label: string, value: string, cls = ""): string {
 
 function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
   const s = v.snap!;
-  const st = milestoneStatus(m, v.now);
+  const hasMed = !!s.parties.mediator;
+  const st = milestoneStatus(m, v.now, hasMed);
   const t = m.terms;
   const graceEnd = t.due + t.grace;
   const deposited = m.depositedAt !== 0;
@@ -171,13 +173,20 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
             : `Ended ${when(reviewEnd)}`
         : `${fmtDuration(t.review)}, not started`,
     ),
-    field("Dispute", m.disputedAt ? `<span class="bad">Opened ${when(m.disputedAt)}</span>` : `<span class="muted">None</span>`),
+    field(
+      "Dispute",
+      m.disputedAt
+        ? m.mediated
+          ? `Decided by the mediator`
+          : `<span class="bad">Opened ${when(m.disputedAt)}</span>`
+        : `<span class="muted">None</span>`,
+    ),
     field("Paid", paid),
   ].join("");
 
   const open = !st.closed;
   // The button that moves the milestone forward now is the primary one.
-  const releaseReady = deposited && delivered && (m.disputedAt ? v.now >= m.disputedAt + 30 * 86_400 : v.now >= reviewEnds(m));
+  const releaseReady = deposited && delivered && (m.disputedAt ? v.now >= m.disputedAt + disputePeriod(hasMed) : v.now >= reviewEnds(m));
   const actions = open
     ? [
         s.accepted ? btn(v, "deliver", delivered ? "Deliver a fix" : "Deliver", { index: i, role: "vendor", kind: releaseReady || (delivered && !m.disputedAt) ? "" : "primary" }) : "",
@@ -188,11 +197,13 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
     : "";
   const help = open
     ? [
-        delivered ? "<b>Release payment</b>: anyone can send it once the review window ends without a dispute, or 30 days after one (then it splits in half)." : "",
+        delivered
+          ? `<b>Release payment</b>: anyone can send it once the review window ends without a dispute, or ${disputeDays(hasMed)} days after one (then it splits in half).`
+          : "",
         deposited ? "<b>Split by agreement</b>: vendor and client both sign how the deposit is divided, and the milestone closes." : "",
       ].filter(Boolean)
     : [];
-  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`);
+  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`, hasMed);
 
   return `
   <article class="ms tone-${st.tone}" data-ms="${i}">
@@ -209,10 +220,24 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
     </div>
     ${stepper(m, st.phase, st.closed)}
     ${next ? `<p class="next">${esc(next)}</p>` : ""}
+    ${open && m.disputedAt && s.parties.mediator ? mediatorBox(v, m, i, s.parties.mediator) : ""}
     <dl class="fields">${fields}</dl>
     ${actions ? `<div class="actions">${actions}<span class="signs-as">signs as Vendor</span></div>` : ""}
     ${help.length ? `<p class="help">${help.join(" ")}</p>` : ""}
   </article>`;
+}
+
+/** A disputed, open milestone in an agreement that names a mediator: the mediator's one action. */
+function mediatorBox(v: ViewState, m: Milestone, i: number, mediator: string): string {
+  const days = disputeDays(true);
+  const left = m.disputedAt + disputePeriod(true);
+  return `<section class="med" aria-label="Mediator">
+    <header class="med-head">${icon.scale}<b>Mediator</b><span class="muted">neutral, named in the terms</span><code title="${mediator}">${short(mediator, 4, 4)}</code></header>
+    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half and the module stays read-only${
+      v.now < left ? ` (in ${cd(left)})` : ""
+    }.</p>
+    <div class="actions">${btn(v, "mediate", "Mediator decides…", { index: i, role: "mediator" })}<span class="signs-as">signs as Mediator</span></div>
+  </section>`;
 }
 
 export function vendorPane(v: ViewState): string {
@@ -235,6 +260,11 @@ export function vendorPane(v: ViewState): string {
         <div><span class="k">Released to you</span><span class="num">${tok(received)}</span></div>
         <div><span class="k">Held in contract</span><span class="num">${s.balances.contract === null ? "n/a" : tok(s.balances.contract)}</span></div>
       </div>
+      <p class="deal-med">${icon.scale}${
+        s.parties.mediator
+          ? `Mediator <code title="${s.parties.mediator}">${short(s.parties.mediator, 4, 4)}</code> <span class="muted">rules on disputes</span>`
+          : `<span class="muted">No mediator: a dispute without a deal splits in half after ${disputeDays(false)} days.</span>`
+      }</p>
       <p class="deal-state ${s.accepted ? "ok" : "warn"}">${
         s.accepted
           ? `${icon.check}Client accepted these terms. They can't change now.`
@@ -275,7 +305,9 @@ function banner(v: ViewState, module: string, a: AccessInfo | undefined): string
       )}<span class="cd-pre">, then it becomes read-only.</span> Your data stays.</p></div>`;
     case "ReadOnly":
       if (forcedSplit(s, module))
-        return `<div class="banner b-ro" role="status">${icon.lock}<p><b>Read-only.</b> The payment was split in half after a dispute nobody settled, and half paid isn't paid. Viewing and export still work and nothing is deleted.</p></div>`;
+        return `<div class="banner b-ro" role="status">${icon.lock}<p><b>Read-only.</b> The payment was split in half after a dispute nobody ${
+          s.parties.mediator ? "settled or ruled on" : "settled"
+        }, and half paid isn't paid. Viewing and export still work and nothing is deleted.</p></div>`;
       return `<div class="banner b-ro" role="status">${icon.lock}<p><b>Read-only.</b> This module's milestone is unpaid. Viewing and export still work and nothing is deleted. Editing returns as soon as it's paid.</p></div>`;
     case "Perpetual":
       return "";
@@ -373,12 +405,13 @@ function genericModule(v: ViewState, module: string, a: AccessInfo | undefined):
 
 function billing(v: ViewState): string {
   const s = v.snap!;
+  const hasMed = !!s.parties.mediator;
   const total = s.milestones.reduce((a, m) => a + m.terms.amount, 0n);
   const vendorName = isShop(s) ? "Northwind Studio" : "the vendor";
   const expired = !s.accepted && s.milestones.some((m) => m.terms.due + m.terms.grace < v.now);
   const rows = s.milestones
     .map((m, i) => {
-      const st = milestoneStatus(m, v.now);
+      const st = milestoneStatus(m, v.now, hasMed);
       const deposited = m.depositedAt !== 0;
       const delivered = m.deliverable !== null;
       const open = !st.closed;
@@ -409,7 +442,9 @@ function billing(v: ViewState): string {
     ${
       s.accepted
         ? ""
-        : `<div class="accept"><p>${esc(cap(vendorName))} proposed these terms. Accepting restates the token and the total (${tok(total)}), so a different deal can't be signed by mistake.</p>${
+        : `<div class="accept"><p>${esc(cap(vendorName))} proposed these terms. Accepting restates the token, the total (${tok(total)}) and the mediator (${
+            hasMed ? `<code title="${s.parties.mediator}">${short(s.parties.mediator!, 4, 4)}</code>, who decides a dispute` : "none"
+          }), so a different deal can't be signed by mistake.</p>${
             expired
               ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The vendor can extend the due date, or start a new demo agreement.</p>`
               : ""
@@ -481,7 +516,7 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <p class="fine">${
       mock
         ? "Mock chain: the contract's rules run in this page, with a clock you can speed up. Nothing touches the network."
-        : `Creates three keys in this browser's localStorage (vendor, client, token issuer). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in 3 min with 3 min of grace; reports 400 ${ASSET_CODE} due in 7 days.`
+        : `Creates four keys in this browser's localStorage (vendor, client, token issuer, and a neutral mediator named in the terms). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in 3 min with 3 min of grace; reports 400 ${ASSET_CODE} due in 7 days.`
     }</p>
   </div>`;
 }

@@ -47,5 +47,12 @@ export function demoTerms(nowSecs: number): TermsInput[] {
   ];
 }
 
-/** Contract constant DISPUTE_PERIOD (lib.rs). */
+/** Contract constant DISPUTE_PERIOD (lib.rs): a dispute without a deal splits in half after this. */
 export const DISPUTE_PERIOD = 30 * DAY;
+/** Contract constant MEDIATED_PERIOD (lib.rs): the same, when the terms name a mediator. */
+export const MEDIATED_PERIOD = 60 * DAY;
+
+/** How long a dispute may stay open before `release` splits it in half. */
+export function disputePeriod(hasMediator: boolean): number {
+  return hasMediator ? MEDIATED_PERIOD : DISPUTE_PERIOD;
+}
