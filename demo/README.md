@@ -51,7 +51,7 @@ A setup that fails part-way (friendbot busy, network down) keeps what it did and
 
 ## How the chain is used
 
-All chain access is in [`src/chain.ts`](src/chain.ts), behind a `Chain` interface; [`src/mock.ts`](src/mock.ts) implements the same interface in memory.
+All chain access is in [`src/chain.ts`](src/chain.ts), behind a `Chain` interface; [`src/mock.ts`](src/mock.ts) implements the same interface in memory, with the contract's rules in [`src/rules.ts`](src/rules.ts) as pure functions.
 
 - **Module access** is read with the SDK ([`src/access.ts`](src/access.ts)): one `PaidToRun` per agreement, `access(module)` then `canWrite(module)`, with a 1 s cache and a 15 s RPC timeout after which the SDK's offline rule applies (the chip then says "offline"). Mock mode uses the same SDK with its `reader` option pointed at the in-page contract. Vite resolves `../sdk/src` against the demo's own `@stellar/stellar-sdk`, so the bundle holds one copy.
 - **Other reads** are RPC simulations of the contract's view functions (no key, no fee): `milestones` (including `split_by_timeout` and `mediated`), `accepted`, `parties`, `mediator` (an agreement deployed before mediators existed has no such function: it reads as no mediator), `owed(vendor)`, `owed(client)`, plus the token's `balance` for vendor, client and contract, and `getLatestLedger` for the ledger number and clock.
@@ -67,7 +67,7 @@ All chain access is in [`src/chain.ts`](src/chain.ts), behind a `Chain` interfac
 
 | | `?mock=1` | testnet (default) |
 |---|---|---|
-| Contract rules | replayed in TypeScript (`mock.ts`, mirrors `lib.rs` of a3992e8, mediator included) | the deployed contract |
+| Contract rules | restated in TypeScript (`rules.ts`) and checked against the real contract on 822 recorded calls: `npm run check:rules` ([how](../conformance/README.md)) | the deployed contract |
 | Module access | the SDK, with `reader` pointed at the mock | the SDK reading the chain |
 | Accounts, token, friendbot | fake addresses, 1,000 PTRUSD in memory | real testnet accounts and a real Stellar asset |
 | Transactions | fake hashes, no stellar.expert links | real, linked to stellar.expert |

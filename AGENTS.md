@@ -75,7 +75,7 @@ cargo test -p points                                                            
 ## Full path: about 11 minutes, most of it compiling Rust the first time
 
 1. `rustup target add wasm32v1-none`
-2. `cargo test` (expected: for `agreement`, 71 tests pass and 4 are ignored, the Review 5 findings accepted as designed; for the example `points`, 5 pass; about 6 minutes on a first build)
+2. `cargo test` (expected: for `agreement`, 72 tests pass and 4 are ignored, the Review 5 findings accepted as designed; for the example `points`, 5 pass; about 6 minutes on a first build)
 3. `stellar contract build`
 4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
 5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)
@@ -86,4 +86,4 @@ The scripts write under `deployments/local/` (ignored by git). `RECORD=1` writes
 
 ## Web demo: about 2 minutes
 
-8. `cd demo && npm ci && npm run dev`, open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet: accounts from friendbot, a demo token, a fresh agreement with short timers). The client's software (right) and the vendor's console (left) read the same agreement and change state together. `?mock=1` runs the same page without a network.
+8. `cd demo && npm ci && npm run dev`, open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet: accounts from friendbot, a demo token, a fresh agreement with short timers). The client's software (right) and the vendor's console (left) read the same agreement and change state together. `?mock=1` runs the same page without a network; `npm run check:rules` (2 seconds) shows the mock's rules giving the same result as the real contract on 822 recorded calls.

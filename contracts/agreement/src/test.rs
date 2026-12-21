@@ -9,6 +9,8 @@ use soroban_sdk::{
     vec, Address, BytesN, Env, IntoVal, Symbol,
 };
 
+mod conformance;
+
 const DAY: u64 = 86_400;
 
 struct Setup<'a> {

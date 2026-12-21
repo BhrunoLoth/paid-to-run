@@ -71,6 +71,10 @@ jobs:
       # Every argument the demo sends matches the contract's own spec.
       - run: npm run check:encoding ../wasm/agreement.wasm
         working-directory: demo
+      # The mock's rules give the same result as the contract on every call recorded
+      # by the contract's own tests (conformance/agreement-trace.json).
+      - run: npm run check:rules
+        working-directory: demo
   # The whole demo clicked through in mock mode, plus the testnet path's failure
   # modes with the network cut: 114 checks, screenshots kept as an artifact.
   walkthrough:

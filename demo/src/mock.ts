@@ -1,30 +1,22 @@
 /**
- * `?mock=1`: the agreement contract's rules replayed in memory, with a clock
- * that can run fast. Mirrors contracts/agreement/src/lib.rs closely enough to
- * click through the whole flow without a network. Nothing here is on chain.
+ * `?mock=1`: the agreement's rules (rules.ts, checked against the contract)
+ * replayed in memory, with a clock that can run fast, so the whole flow can
+ * be clicked through without a network. Nothing here is on chain.
  */
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { AGREEMENT_WASM_HASH, ASSET_CODE, demoTerms, disputePeriod } from "./config";
+import { AGREEMENT_WASM_HASH, ASSET_CODE, demoTerms } from "./config";
 import type { PaidToRun } from "../../sdk/src/index";
 import { mockAccess, readAccess } from "./access";
-import { contractError, tokenError } from "./errors";
 import { randomHex } from "./format";
-import { reviewEnds } from "./status";
 import type { DemoState } from "./store";
-import type { TermsInput } from "./config";
-import type { AccessInfo, AccessState, Action, Milestone, SetupResult, SetupStep, Snapshot, TxPhase, TxResult } from "./types";
+import type { Action, SetupResult, SetupStep, Snapshot, TxPhase, TxResult } from "./types";
 import { modulesOf, type Chain } from "./chain";
+import { accessOf, applyAction, fresh, type AgreementState } from "./rules";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const LEDGER_SECS = 5;
 
-interface MockAgreement {
-  parties: { vendor: string; client: string; token: string; mediator: string | null };
-  milestones: Milestone[];
-  accepted: boolean;
-  owed: Map<string, bigint>;
-  balances: Map<string, bigint>;
-}
+type MockAgreement = AgreementState;
 
 export class MockChain implements Chain {
   readonly kind = "mock" as const;
@@ -79,182 +71,6 @@ export class MockChain implements Chain {
     return a;
   }
 
-  /* ---------- contract rules (lib.rs) */
-
-  private closed(m: Milestone): boolean {
-    return m.released || m.refunded;
-  }
-
-  access(a: MockAgreement, module: string, now: number): AccessInfo {
-    const mine = a.milestones.filter((m) => m.terms.module === module);
-    if (!mine.length) throw contractError(4);
-    if (!a.accepted) return { state: "Active", until: 0 };
-    if (mine.every((m) => m.released && m.paid === m.terms.amount)) return { state: "Perpetual", until: 0 };
-    let out: AccessInfo = { state: "Active", until: 0 };
-    for (const m of mine) {
-      // Same skip rule as lib.rs `access`: paid, closed (unless split by the dispute timeout:
-      // a split both signed or the mediator's ruling lifts it), or not delivered on time with
-      // the deadline passed.
-      const closed = this.closed(m);
-      if ((m.depositedAt !== 0 && !closed) || (closed && !m.splitByTimeout) || (!m.onTime && now > m.terms.deliverBy)) continue;
-      const graceEnd = m.terms.due + m.terms.grace;
-      const info: AccessInfo =
-        now <= m.terms.due
-          ? { state: "Active", until: m.terms.due }
-          : now <= graceEnd
-            ? { state: "Grace", until: graceEnd }
-            : { state: "ReadOnly", until: 0 };
-      out = worse(out, info);
-    }
-    return out;
-  }
-
-  private payOut(a: MockAgreement, contractId: string, to: string, amount: bigint): void {
-    if (amount <= 0n) return;
-    // lib.rs `pay_out`: money that isn't there (an issuer clawback) fails the whole call.
-    if ((a.balances.get(contractId) ?? 0n) < amount) throw contractError(18);
-    a.balances.set(contractId, (a.balances.get(contractId) ?? 0n) - amount);
-    a.balances.set(to, (a.balances.get(to) ?? 0n) + amount);
-  }
-
-  /** `snap`: what the caller read, for the arguments `accept` restates (token, total, mediator). */
-  private apply(id: string, action: Action, snap?: Snapshot): void {
-    const a = this.get(id);
-    const now = Math.floor(this.now());
-    const ms = a.milestones;
-    const fn = action.fn;
-    const err = (code: number) => contractError(code, fn);
-    const at = (i: number) => {
-      const m = ms[i];
-      if (!m) throw err(2);
-      return m;
-    };
-    const release = (m: Milestone) => {
-      if (this.closed(m)) throw err(11);
-      if (m.depositedAt === 0) throw err(7);
-      if (m.deliveredAt === 0) throw err(8);
-      m.released = true;
-      m.paid = m.terms.amount;
-      this.payOut(a, id, a.parties.vendor, m.terms.amount);
-    };
-    const split = (m: Milestone, toVendor: bigint | null, mediated = false) => {
-      if (this.closed(m)) throw err(11);
-      if (m.depositedAt === 0) throw err(7);
-      const amount = m.terms.amount;
-      const v = toVendor ?? amount / 2n;
-      if (v < 0n || v > amount) throw err(1);
-      m.released = true;
-      m.paid = v;
-      m.splitByTimeout = toVendor === null;
-      m.mediated = mediated;
-      this.payOut(a, id, a.parties.vendor, v);
-      this.payOut(a, id, a.parties.client, amount - v);
-    };
-
-    switch (action.fn) {
-      case "accept":
-        if (a.accepted) throw err(6);
-        if (snap) {
-          // lib.rs `accept(token, total, mediator)`: what the client restates must match the terms.
-          const total = snap.milestones.reduce((t, m) => t + m.terms.amount, 0n);
-          const agreed = ms.reduce((t, m) => t + m.terms.amount, 0n);
-          if (snap.parties.token !== a.parties.token || total !== agreed || snap.parties.mediator !== a.parties.mediator) throw err(14);
-        }
-        if (ms.some((m) => m.terms.due + m.terms.grace < now)) throw err(19);
-        a.accepted = true;
-        return;
-      case "deposit": {
-        if (!a.accepted) throw err(5);
-        const m = at(action.index);
-        if (m.depositedAt !== 0 || this.closed(m)) throw err(3);
-        const bal = a.balances.get(a.parties.client) ?? 0n;
-        // The token's own error (the SAC's BalanceError, #10), not the agreement's.
-        if (bal < m.terms.amount) throw tokenError(10);
-        a.balances.set(a.parties.client, bal - m.terms.amount);
-        a.balances.set(id, (a.balances.get(id) ?? 0n) + m.terms.amount);
-        m.depositedAt = Math.max(now, 1);
-        return;
-      }
-      case "deliver": {
-        if (!a.accepted) throw err(5);
-        const m = at(action.index);
-        if (this.closed(m)) throw err(11);
-        if (now <= m.terms.deliverBy) m.onTime = true;
-        m.deliverable = action.hash;
-        m.deliveredAt = Math.max(now, 1);
-        return;
-      }
-      case "approve": {
-        const m = at(action.index);
-        if (m.deliverable !== null && m.deliverable !== action.hash) throw err(13);
-        release(m);
-        return;
-      }
-      case "dispute": {
-        const m = at(action.index);
-        if (this.closed(m)) throw err(11);
-        if (m.depositedAt === 0) throw err(7);
-        if (m.deliverable === null) throw err(8);
-        if (m.disputedAt !== 0) throw err(12);
-        if (now >= reviewEnds(m)) throw err(15);
-        m.disputedAt = Math.max(now, 1);
-        return;
-      }
-      case "settle":
-        split(at(action.index), action.toVendor);
-        return;
-      case "mediate": {
-        // lib.rs `mediate`: only the named mediator, only on an open, disputed milestone.
-        if (!a.parties.mediator) throw err(20);
-        const m = at(action.index);
-        if (this.closed(m)) throw err(11);
-        if (m.disputedAt === 0) throw err(21);
-        split(m, action.toVendor, true);
-        return;
-      }
-      case "release": {
-        const m = at(action.index);
-        if (m.deliveredAt === 0) throw err(8);
-        if (m.disputedAt !== 0) {
-          // 30 days, or 60 when a mediator is named (a mediator who never rules can't freeze it).
-          if (now < m.disputedAt + disputePeriod(!!a.parties.mediator)) throw err(12);
-          split(m, null);
-          return;
-        }
-        if (now < reviewEnds(m)) throw err(9);
-        release(m);
-        return;
-      }
-      case "refund": {
-        const m = at(action.index);
-        if (this.closed(m)) throw err(11);
-        if (m.depositedAt === 0) throw err(7);
-        if (now <= m.terms.deliverBy) throw err(9);
-        const lateStillOpen = m.disputedAt !== 0 || now < reviewEnds(m);
-        if (m.onTime || (m.deliveredAt !== 0 && !lateStillOpen)) throw err(10);
-        m.refunded = true;
-        this.payOut(a, id, a.parties.client, m.terms.amount);
-        return;
-      }
-      case "extend": {
-        const m = at(action.index);
-        if (this.closed(m)) throw err(11);
-        if (m.depositedAt !== 0) throw err(3);
-        if (action.newDue <= m.terms.due) throw err(1);
-        m.terms.due = action.newDue;
-        return;
-      }
-      case "withdraw": {
-        const to = action.to === "vendor" ? a.parties.vendor : a.parties.client;
-        const owed = a.owed.get(to) ?? 0n;
-        if (owed === 0n) throw err(16);
-        a.owed.delete(to);
-        this.payOut(a, id, to, owed);
-        return;
-      }
-    }
-  }
-
   /* ---------- Chain */
 
   async read(contractId: string): Promise<Snapshot> {
@@ -264,7 +80,7 @@ export class MockChain implements Chain {
     const milestones = structuredClone(a.milestones);
     const modules = modulesOf(milestones);
     let ptr = this.sdk.get(contractId);
-    if (!ptr) this.sdk.set(contractId, (ptr = mockAccess(contractId, (m) => this.access(this.get(contractId), m, this.now()))));
+    if (!ptr) this.sdk.set(contractId, (ptr = mockAccess(contractId, (m) => accessOf(this.get(contractId), m, this.now()))));
     const access = await readAccess(ptr, modules);
     return {
       contractId,
@@ -303,7 +119,7 @@ export class MockChain implements Chain {
     };
     this.agreements.set(contractId, copy);
     try {
-      this.apply(contractId, action, snap);
+      applyAction(this.get(contractId), contractId, action, Math.floor(this.now()), snap);
     } finally {
       this.agreements.set(contractId, real);
     }
@@ -313,7 +129,7 @@ export class MockChain implements Chain {
     await sleep(this.latency / 2);
     onPhase("confirming");
     await sleep(this.latency);
-    this.apply(contractId, action, snap);
+    applyAction(this.get(contractId), contractId, action, Math.floor(this.now()), snap);
     return { hash: randomHex(32), ledger: this.ledger() };
   }
 
@@ -381,22 +197,6 @@ export class MockChain implements Chain {
   }
 }
 
-function fresh(t: TermsInput): Milestone {
-  return {
-    terms: { ...t },
-    depositedAt: 0,
-    deliveredAt: 0,
-    deliverable: null,
-    onTime: false,
-    disputedAt: 0,
-    released: false,
-    refunded: false,
-    paid: 0n,
-    splitByTimeout: false,
-    mediated: false,
-  };
-}
-
 /** A well-formed (checksummed) contract ID that exists nowhere. */
 function fakeContractId(): string {
   const a = new Uint8Array(32);
@@ -404,9 +204,3 @@ function fakeContractId(): string {
   return StrKey.encodeContract(a);
 }
 
-const RANK: Record<AccessState, number> = { Perpetual: 0, Active: 1, Grace: 2, ReadOnly: 3 };
-function worse(a: AccessInfo, b: AccessInfo): AccessInfo {
-  if (RANK[a.state] < RANK[b.state]) return b;
-  if (RANK[a.state] > RANK[b.state]) return a;
-  return a.until === 0 || (b.until !== 0 && b.until < a.until) ? b : a;
-}
