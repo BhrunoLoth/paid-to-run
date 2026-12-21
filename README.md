@@ -53,6 +53,8 @@ The review window starts when both the delivery and the deposit are there, so wo
 
 Built by Valhalla Over Digital, a Brazilian software house, from its own collections problem. One real job: 26 hours of live-stream and speaker support for a two-day international congress, delivered in full. 57% was paid. The rest took more than a month of chasing, screenshots and an out-of-court notice. The amount was small, which is the point: **when a debt is small, collecting it costs more than it's worth**, so the vendor gives up or loses days. Recurring fees for systems already delivered have the same problem: chasing payments and matching receipts by hand.
 
+Valhalla plans to use paid-to-run, with the [clause template](docs/clause-template.md), in its next milestone-based client project.
+
 It isn't just us:
 
 - 59% of US small businesses have invoices more than 30 days overdue, with US$17.7k outstanding on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
@@ -80,7 +82,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
-Planned launch price, not on sale yet: **R$ 149 per agreement, or R$ 390 a month for unlimited agreements.** On a R$ 30 thousand project split into three milestones, that is 0.5%.
+Planned launch price, not on sale yet and still being validated with software houses: **R$ 390 per agreement, or R$ 990 a month for up to 10 active agreements.** On a R$ 30 thousand project that is 1.3%, and it stays R$ 390 on a R$ 300 thousand one. For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
 
 ## Why Stellar
 
