@@ -2,7 +2,7 @@
 # Is testnet running the WASM this source builds to?
 # For every agreement recorded in deployments/, downloads the code from the
 # network and compares its sha256 with the recorded wasm_sha256 (which CI also
-# compares with a fresh build). Needs the Stellar CLI and jq.
+# compares with a fresh build). Needs only the Stellar CLI.
 #
 #   ./scripts/check-testnet.sh
 #
@@ -15,9 +15,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 status=0
-for file in deployments/testnet.json deployments/testnet-congress.json; do
-  id=$(jq -r .agreement "$file")
-  want=$(jq -r .wasm_sha256 "$file")
+field() { grep -oE "\"$2\": *\"[^\"]+\"" "$1" | head -n 1 | cut -d'"' -f4; }
+
+for file in deployments/testnet.json deployments/testnet-congress.json deployments/testnet-congress-usdc.json; do
+  id=$(field "$file" agreement)
+  want=$(field "$file" wasm_sha256)
   got=""
   for try in 1 2 3; do
     if "$STELLAR" contract fetch --id "$id" --network testnet -o "$tmp/$id.wasm" 2>"$tmp/err"; then

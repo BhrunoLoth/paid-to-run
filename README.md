@@ -8,7 +8,7 @@
 
 **Check it in 60 seconds**
 
-- **The real case, replayed on testnet** (with the vendor's own test keys and a demo token): [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid.
+- **The real case, replayed on testnet** (with the vendor's own test keys and a demo token): [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid. [The same case paid in Circle's testnet USDC](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M).
 - **Ask it what the software may do** (Node 22.12+, no Rust needed). Expected: `stream: perpetual (chain)`, `support: readonly (chain)`. A line ending in `(offline)` with exit code 3 means testnet RPC wasn't reached: that is the SDK's offline rule, not the chain's answer.
 
   ```bash
@@ -16,6 +16,7 @@
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
 - **Or let an API answer it:** a write to `support` gets [HTTP 402 Payment Required](#http-402-payment-required) naming the agreement; a read still gets 200.
+- **Or let another contract ask it:** [a contract that follows `support`](https://stellar.expert/explorer/testnet/contract/CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG) refuses writes with error #402, in the same transaction, with no server in between ([how](#on-chain-too-a-contract-that-follows-the-payment)).
 - **Check a contract before signing, or get its statement:** `paid-to-run inspect` says whether an address runs the published code and spells out its terms; `paid-to-run statement --lang pt` prints a receipt or a payment notice ([how](#before-signing-and-after-inspect-and-statement)).
 - **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
 
@@ -102,9 +103,10 @@ Planned launch price, not on sale yet and still being validated with software ho
 
 ## Why Stellar
 
-- **USDC is issued on Stellar.** Circle issues USDC directly on Stellar (no bridge), and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire.
+- **USDC is issued on Stellar.** Circle issues USDC directly on Stellar (no bridge), and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire. The congress case [runs on Circle's testnet USDC](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M) with the same contract code.
 - **Only Stellar Asset Contracts are accepted.** The constructor checks that the token's code is a Stellar Asset Contract, so no party, not even the vendor, controls how the payment token behaves. Tokens that take a fee on transfer are refused at deposit, and a payout blocked by the issuer waits in the contract for `withdraw` instead of blocking the other side.
 - **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. On testnet the public RPC is free; on mainnet the vendor uses an RPC provider. Only state changes (deposit, deliver, approve, dispute) are transactions.
+- **Contracts can ask, not only servers.** `access(module)` is an ordinary contract function, so another Soroban contract calls it inside its own transaction and acts on the answer in the same step, with no oracle and no server to trust ([an example on testnet](#on-chain-too-a-contract-that-follows-the-payment)).
 - **Terms fixed at creation.** A Soroban constructor stores the terms when the contract is created, and the contract has no function that replaces its own code.
 - **It lives as long as the deal.** When less than 30 days of life are left, every state change, or a `bump` that anyone can call, extends the agreement to about 180 days.
 
@@ -137,13 +139,15 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 71 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/`, and [anyone can compare it with the bytes on testnet](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes) |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 71 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/` and downloads the code of both testnet agreements to compare it with the same hash, and [anyone can do the same](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes) |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 51 unit tests; installs into another project as a package ([sdk/README.md](sdk/README.md)) |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
 | [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (114 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
-| Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
+| The congress case paid in Circle's testnet USDC, same contract code (`189efe73…`) | done: [agreement](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M), 4.00 USDC deposited and released to the vendor, `support` read-only; hashes in [deployments/testnet-congress-usdc.json](deployments/testnet-congress-usdc.json) |
+| [Example contract `points`](#on-chain-too-a-contract-that-follows-the-payment): a Soroban module whose writes ask the agreement | done as an example, 5 unit tests against the real agreement contract; on testnet [one instance follows `stream`](https://stellar.expert/explorer/testnet/contract/CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS) (writes, `paid_for_good` true) and [one follows `support`](https://stellar.expert/explorer/testnet/contract/CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG) (writes refused with #402); not covered by the reviews in AUDIT.md |
+| Earlier deployments of the first contract version | [deployments/archive](deployments/archive) |
 
 ### What was built during the hackathon
 
@@ -166,7 +170,7 @@ node dist/cli.js status <AGREEMENT_ID> stream support --network testnet
 
 Web demo: `cd demo && npm ci && npm run dev`, then open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet). `?mock=1` runs it without a network.
 
-The scripts issue their own demo dollar token (`PTRUSD`), so they run without faucets or captchas. Any Stellar asset contract works as the agreement's token, including Circle's USDC.
+The scripts issue their own demo dollar token (`PTRUSD`), so they run without faucets or captchas. Any Stellar asset contract works as the agreement's token: `ASSET=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 ./scripts/congress-case.sh` runs the case on Circle's testnet USDC (the client account must already hold 4 USDC), which is how [this agreement](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M) was made.
 
 Using the SDK in the vendor's software (it isn't on npm yet; [sdk/README.md](sdk/README.md#install) installs it into another project from a tarball in three commands):
 
@@ -202,6 +206,45 @@ curl -i -X POST http://localhost:8402/stream    # 200: paid in full
 ```
 
 Every guarded response carries `Paid-To-Run-Access` (and `Paid-To-Run-Until` when the state will change), so the vendor's front end can show the grace warning before anything is restricted. The 402 body is an RFC 9457 problem document: `module`, `state`, `agreement`, `network`, `agreementUrl` and where the answer came from (`chain`, `cache` or the offline rule).
+
+## On chain too: a contract that follows the payment
+
+A server isn't the only thing that can ask. Any Soroban contract can call `access(module)` on an agreement **in the same transaction**: no oracle, no API key, no server in the middle to trust. That only works because the agreement lives on the same ledger as the software asking it.
+
+[`contracts/points`](contracts/points/src/lib.rs) is the smallest example: one module of the client's system delivered as a contract, here a loyalty-points ledger. It is not part of the agreement, and the agreement doesn't know it exists.
+
+```rust
+match AgreementClient::new(env, &agreement).try_access(&module) {
+    Ok(Ok(info)) => match info.state {
+        Access::Active | Access::Grace => Ok(()),             // write
+        Access::ReadOnly => Err(Error::PaymentRequired),      // #402: nothing changes, reads still work
+        Access::Perpetual => { /* record it and never ask again */ Ok(()) }
+    },
+    _ => Err(Error::NoAnswer),                                // never a free pass
+}
+```
+
+- **Writes ask first; reads never do.** `award` fails with `PaymentRequired` (#402) while the module is read-only. `balance` answers in every state.
+- **Paid in full cuts the cord.** The first write that hears `Perpetual` records it, and the contract never calls the agreement again. The module keeps working even if the agreement is archived or the vendor disappears. Szabo's "remove the lien when the last payment is made" becomes something anyone can read on the ledger: `paid_for_good` is `true`.
+- **Nobody holds a switch.** No admin, no upgrade function. The vendor can't turn it off; only the rules the client accepted can restrict it.
+
+Five tests run it against the real agreement contract (`cargo test -p points`), so the few lines it restates from the agreement's interface are checked against the real thing.
+
+On testnet, two instances follow the congress agreement (`./scripts/points-example.sh`, about a minute; hashes in [deployments/testnet-points.json](deployments/testnet-points.json)):
+
+| Follows | Contract | What happened |
+|---|---|---|
+| `stream`, paid in full | [`CBNDBJP6…CMRLS`](https://stellar.expert/explorer/testnet/contract/CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS) | `award` went through; `paid_for_good` was `false` before that write and is `true` since |
+| `support`, unpaid and read-only | [`CAZBLRKT…ZWEG`](https://stellar.expert/explorer/testnet/contract/CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG) | `award` was refused with `Error(Contract, #402)`; `balance` still reads |
+
+Check it with any funded testnet identity (a simulated read, nothing is sent):
+
+```bash
+stellar contract invoke --id CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG --source <you> --network testnet -- can_write       # false
+stellar contract invoke --id CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS --source <you> --network testnet -- paid_for_good   # true
+```
+
+It is an example of what the agreement makes possible, not part of the product: the five reviews in [AUDIT.md](AUDIT.md) cover the agreement, not this contract, and the agreement's own code and hash did not change to make it work.
 
 ## Is the software running the one the client approved?
 

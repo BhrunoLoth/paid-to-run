@@ -1,0 +1,19 @@
+{
+  "network": "testnet",
+  "case": "Example: a Soroban contract whose writes follow the agreement (contracts/points)",
+  "deployed_at": 1797868349,
+  "agreement": "CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ",
+  "points_wasm_sha256": "ec1bba025c3184920f8d73ba86adf916c576d9c91491fef79074a8da4fa98a5b",
+  "operator": "GC6I3W2ENGQEGG2RSTC57SKV5SZSSSGQ3QBFW7VRCN3CK63GS4GCKB4H",
+  "customer": "GCOOTV4ZPFCD3AP4P7M5KGGWGNOGMQ4GDS6YETBFQGSNE4YDF5WOUFSS",
+  "paid": {
+    "module": "stream", "contract": "CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS",
+    "paid_for_good_before_first_write": false, "paid_for_good_after": true, "balance": "10",
+    "tx": { "deploy": "3da83c19f6d5e6b7a8be13c3b26f0391325ed2c67a92eae0b3e9bed3a4853304", "award": "4a74cdde6211f5b222e5d710aef6c9ecb3a2f6263f1e77f5a3ccac77ac2f93a7" }
+  },
+  "unpaid": {
+    "module": "support", "contract": "CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG",
+    "can_write": false, "award_error": "Error(Contract, #402)", "balance": "0",
+    "tx": { "deploy": "d61feeb3333ebbfee048cef6a0981c7c02fac4fe145ce35a9373a830fc5c1726" }
+  }
+}

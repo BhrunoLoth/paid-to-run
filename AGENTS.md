@@ -58,12 +58,24 @@ stellar contract fetch --id $(node -p "require('./deployments/testnet-congress.j
 sha256sum /tmp/deployed.wasm
 ```
 
-Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. CI rebuilds it on every push and fails if it differs from the hash recorded in `deployments/`; the `fetch` above is what compares it with the chain.
+Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. `./scripts/check-testnet.sh` does the download and the comparison for both recorded agreements in one go (`MATCH` twice, exit 0; exit 3 if testnet RPC wasn't reached). CI does both halves on every push: the `contract` job rebuilds the WASM and fails if it differs from the hash recorded in `deployments/`, and the `testnet` job runs that script (when testnet RPC is down it warns that nothing was compared instead of failing).
+
+## A contract asking the agreement: about 1 minute
+
+`contracts/points` is an example Soroban contract whose writes call `access(module)` on an agreement. Two instances follow the congress agreement on testnet (`deployments/testnet-points.json`). With the Stellar CLI and any funded testnet identity (`stellar keys generate me --network testnet --fund`):
+
+```bash
+stellar contract invoke --id CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG --source me --network testnet -- can_write       # false: follows "support", read-only
+stellar contract invoke --id CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS --source me --network testnet -- paid_for_good   # true: follows "stream", paid in full
+cargo test -p points                                                                                                                  # 5 tests against the real agreement contract
+```
+
+`./scripts/points-example.sh` deploys two fresh instances the same way and shows the refused write (`Error(Contract, #402)`); it writes `deployments/local/testnet-points.json`.
 
 ## Full path: about 11 minutes, most of it compiling Rust the first time
 
 1. `rustup target add wasm32v1-none`
-2. `cargo test` (expected: 71 tests pass and 4 are ignored, the Review 5 findings accepted as designed; about 6 minutes on a first build)
+2. `cargo test` (expected: for `agreement`, 71 tests pass and 4 are ignored, the Review 5 findings accepted as designed; for the example `points`, 5 pass; about 6 minutes on a first build)
 3. `stellar contract build`
 4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
 5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)

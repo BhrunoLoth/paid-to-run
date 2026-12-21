@@ -26,7 +26,7 @@ const ptr = (code: RawCode, view?: ViewCall) =>
 
 test("the published hash is the one deployed on testnet and the one the demo checks", async () => {
   const root = new URL("../../../", import.meta.url);
-  for (const f of ["deployments/testnet.json", "deployments/testnet-congress.json"]) {
+  for (const f of ["deployments/testnet.json", "deployments/testnet-congress.json", "deployments/testnet-congress-usdc.json"]) {
     const d = JSON.parse(await readFile(new URL(f, root), "utf8"));
     assert.equal(d.wasm_sha256, PUBLISHED_WASM_SHA256, f);
   }

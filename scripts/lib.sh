@@ -9,6 +9,10 @@ WASM=target/wasm32v1-none/release/agreement.wasm
 
 log() { printf '\n== %s\n' "$*" >&2; }
 
+# field <file.json> <key>: the first string value of "key" in a deployments file,
+# without needing jq.
+field() { grep -oE "\"$2\": *\"[^\"]+\"" "$1" | head -n 1 | cut -d'"' -f4; }
+
 # Runs stellar with --network placed before any "--" (after it, flags would be
 # read as contract arguments). Prints the last line of stdout, unquoted.
 st() {
@@ -62,7 +66,7 @@ ensure_key() {
 # Creates ptr-vendor, ptr-client, ptr-issuer, the demo token, trustlines, and
 # mints 1000 tokens to the client. Sets VENDOR CLIENT ISSUER TOKEN.
 setup_parties() {
-  log "Accounts (funded by friendbot)"
+  log "Accounts (XLM for fees from friendbot)"
   VENDOR=$(ensure_key ptr-vendor)
   CLIENT=$(ensure_key ptr-client)
   ISSUER=$(ensure_key ptr-issuer)

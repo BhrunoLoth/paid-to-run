@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 
-AGREEMENT=${AGREEMENT:-$(jq -r .agreement deployments/testnet-congress.json)}
+AGREEMENT=${AGREEMENT:-$(field deployments/testnet-congress.json agreement)}
 PAID=${PAID:-stream}
 UNPAID=${UNPAID:-support}
 PWASM=target/wasm32v1-none/release/points.wasm
