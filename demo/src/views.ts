@@ -80,7 +80,8 @@ const STATE_WORD: Record<AccessState, string> = {
   Perpetual: "Yours for good",
 };
 
-export function accessChip(a: AccessInfo | undefined, withUntil = true): string {
+/** `side`: the vendor sees a paid-in-full module as the client's for good, the client as its own. */
+export function accessChip(a: AccessInfo | undefined, withUntil = true, side: "client" | "vendor" = "client"): string {
   if (!a) return "";
   const s = a.state;
   const until = withUntil && a.until && s === "Grace" ? ` <span class="chip-sub">${cd(a.until)} left</span>` : "";
@@ -89,7 +90,7 @@ export function accessChip(a: AccessInfo | undefined, withUntil = true): string 
   const title = offline
     ? `The chain didn't answer: the SDK's offline rule kept the last answer${a.checkedAt ? ` (from ${new Date(a.checkedAt).toLocaleTimeString("en-US", { hour12: false })})` : ""}.`
     : "Read with the paid-to-run SDK: PaidToRun.access()";
-  return `<span class="chip st-${s} ${offline ? "is-offline" : ""}" title="${esc(title)}">${ico}${STATE_WORD[s]}${until}${offline ? ` <span class="chip-sub">offline</span>` : ""}</span>`;
+  return `<span class="chip st-${s} ${offline ? "is-offline" : ""}" title="${esc(title)}">${ico}${s === "Perpetual" && side === "vendor" ? "Client's for good" : STATE_WORD[s]}${until}${offline ? ` <span class="chip-sub">offline</span>` : ""}</span>`;
 }
 
 /* -------------------------------------------------------------- top bar */
@@ -222,7 +223,7 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
         <h3>${esc(t.module)}</h3>
         <span class="amount">${tok(t.amount)}</span>
       </div>
-      <div class="ms-access"><span class="muted">Module access</span>${accessChip(access)}</div>
+      <div class="ms-access"><span class="muted">Module access</span>${accessChip(access, true, "vendor")}</div>
     </header>
     <div class="ms-status">
       <span class="status-label">${st.label}</span>

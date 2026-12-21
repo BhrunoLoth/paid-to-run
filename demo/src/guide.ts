@@ -120,6 +120,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
         title: "Grace: it still works, with a warning",
         body: `Inventory's payment is late. The software keeps working and shows a warning, so the client has time to pay. Read-only${flip}.${speed}`,
         target: "#mod-inventory",
+        hint: g.mock ? "Nothing to click: speed up the clock, or just wait." : "Nothing to click: just wait.",
       };
     }
     if (invAccess?.state === "ReadOnly") {
@@ -140,6 +141,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
         rep.released && rep.paid === rep.terms.amount ? "The Sales report module is <b>Perpetual</b>: this agreement can never restrict it again. " : ""
       }Leave Inventory unpaid and watch its module in the client's software: it goes to grace${flip}, then read-only. You can still edit items until then.${speed}`,
       target: "#mod-inventory",
+      hint: g.mock ? "Nothing to click: speed up the clock, or just wait." : "Nothing to click: just wait. You can edit an item meanwhile.",
     };
   }
 
