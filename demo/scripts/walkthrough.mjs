@@ -76,6 +76,11 @@ await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
 await page.waitForSelector('.mod[data-module="inventory"]');
 await expectGuide("The client accepts the terms", "accept:", "after setup, the client accepts");
+expect(await page.locator("#client .seal.seal-simulated", { hasText: "Audited contract check" }).isVisible(), "the accept card shows the code seal, labelled simulated in the mock");
+{
+  const terms = await page.locator("#client .terms-plain").innerText();
+  expect(/inventory/.test(terms) && /reports/.test(terms) && /Pay in/.test(terms) && /silence pays/.test(terms), "the accept card lists the terms in plain words");
+}
 expect(!(await page.locator(".explainer").isVisible()), "the tour takes the explainer's place");
 await page.locator('#guide [data-guide="hide"]').click();
 expect(!(await page.locator("#guide").isVisible()) && (await page.locator(".explainer").isVisible()), "Hide puts the one-line explainer back");
@@ -88,6 +93,7 @@ await shot("02-proposed");
 await click('[data-act="accept"]');
 await idle();
 expect((await page.evaluate(() => window.__ptr.snap().accepted)) === true, "client accepted");
+expect(await page.locator("#seal").waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false), "the seal and the plain terms go away once accepted");
 expect(await page.locator(".bill-acts .signs-as", { hasText: "signs as Client" }).first().isVisible(), "client actions say 'signs as Client'");
 await expectGuide("The client pays for Reports", "deposit:1", "after accepting, deposit for Reports");
 await shot("03-accepted");

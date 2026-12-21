@@ -71,7 +71,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
       title: "The client accepts the terms",
       body: `On the left, the vendor proposed two milestones: <b>inventory</b> (${amt(inv)}) and <b>reports</b> (${amt(rep)}). On the right, the client signs them${
         hasMed ? ", and the mediator both sides named" : ""
-      }. After this, nobody can change the terms, not even the vendor.`,
+      }. First the seal checks that the contract runs the audited paid-to-run code, then the terms are listed in plain words. After this, nobody can change them, not even the vendor.`,
       target: `#client ${act("accept")}`,
       hint: "Click <b>Accept terms</b> in the client's agreement card.",
     };

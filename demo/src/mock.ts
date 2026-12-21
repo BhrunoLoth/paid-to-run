@@ -4,7 +4,7 @@
  * click through the whole flow without a network. Nothing here is on chain.
  */
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { ASSET_CODE, demoTerms, disputePeriod } from "./config";
+import { AGREEMENT_WASM_HASH, ASSET_CODE, demoTerms, disputePeriod } from "./config";
 import type { PaidToRun } from "../../sdk/src/index";
 import { mockAccess, readAccess } from "./access";
 import { contractError, tokenError } from "./errors";
@@ -272,6 +272,11 @@ export class MockChain implements Chain {
       ledgerTime: Math.floor(now),
       readAt: Date.now(),
       accepted: a.accepted,
+      code: {
+        state: "simulated",
+        hash: AGREEMENT_WASM_HASH,
+        detail: "Mock mode. On testnet this compares the contract's code hash with the audited build before you sign.",
+      },
       parties: { ...a.parties },
       milestones,
       modules,

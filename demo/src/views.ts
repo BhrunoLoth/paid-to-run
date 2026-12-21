@@ -5,7 +5,7 @@ import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
 import { disputeDays, milestoneStatus, nextStep, reviewEnds, type Phase } from "./status";
-import type { AccessInfo, AccessState, Milestone, Role, SetupStep, Snapshot } from "./types";
+import type { AccessInfo, AccessState, CodeSeal, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
   chain: Chain;
@@ -39,6 +39,7 @@ export const icon = {
   out: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h4v4M13 3 7 9M11 10v3H3V5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   infinity: `<svg viewBox="0 0 20 12" aria-hidden="true"><path d="M5 2.5C2.5 2.5 1.5 4.5 1.5 6s1 3.5 3.5 3.5C8 9.5 12 2.5 15 2.5c2.5 0 3.5 2 3.5 3.5s-1 3.5-3.5 3.5C12 9.5 8 2.5 5 2.5Z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`,
   scale: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M5 14h6M3 4.5h10M3 4.5 1.2 9h3.6L3 4.5Zm10 0L11.2 9h3.6L13 4.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
+  shield: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 3.5v4.2c0 3.2-2.3 5.7-5.5 6.8C4.8 13.4 2.5 10.9 2.5 7.7V3.5L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.6 8 1.7 1.7L10.6 6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   download: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3L8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
@@ -414,6 +415,36 @@ function genericModule(v: ViewState, module: string, a: AccessInfo | undefined):
   </section>`;
 }
 
+/** Before signing: is this the audited contract? Read from the chain on testnet; labelled as simulated in the mock. */
+function seal(code: CodeSeal): string {
+  const h = code.hash ? `<code title="${code.hash}">${code.hash.slice(0, 8)}…</code>` : "";
+  const head =
+    code.state === "genuine"
+      ? `${icon.shield}<b>Genuine paid-to-run contract</b>`
+      : code.state === "simulated"
+        ? `${icon.shield}<b>Audited contract check</b><span class="seal-tag">simulated</span>`
+        : code.state === "other"
+          ? `${icon.warn}<b>Not the audited paid-to-run code</b>`
+          : `${icon.warn}<b>Code not checked yet</b>`;
+  const body =
+    code.state === "genuine"
+      ? `Runs the audited build ${h}, rebuilt byte for byte from the public source. No upgrade function: nobody, not even the vendor, can change these rules.`
+      : code.state === "other"
+        ? `${esc(code.detail)} Don't accept until you know what this code does.`
+        : esc(code.detail);
+  return `<div class="seal seal-${code.state}" id="seal"><p class="seal-head">${head}</p><p>${body}</p></div>`;
+}
+
+/** The terms in plain words, read from the contract, before the client signs. */
+function plainTerms(s: Snapshot): string {
+  const items = s.milestones
+    .map(
+      (m) => `<li><b>${esc(m.terms.module)}</b> <span class="num">${tok(m.terms.amount)}</span><span>Pay in ${cd(m.terms.due)} · ${fmtDuration(m.terms.grace)} grace, then read-only (data stays exportable)</span><span>Delivery in ${cd(m.terms.deliverBy)} or refund · ${fmtDuration(m.terms.review)} review, silence pays</span></li>`,
+    )
+    .join("");
+  return `<ul class="terms-plain">${items}</ul>`;
+}
+
 function billing(v: ViewState): string {
   const s = v.snap!;
   const hasMed = !!s.parties.mediator;
@@ -453,7 +484,7 @@ function billing(v: ViewState): string {
     ${
       s.accepted
         ? ""
-        : `<div class="accept"><p>${esc(cap(vendorName))} proposed these terms. Accepting restates the token, the total (${tok(total)}) and the mediator (${
+        : `<div class="accept">${seal(s.code)}${plainTerms(s)}<p>${esc(cap(vendorName))} proposed these terms. Accepting restates the token, the total (${tok(total)}) and the mediator (${
             hasMed ? `<code title="${s.parties.mediator}">${short(s.parties.mediator!, 4, 4)}</code>, who decides a dispute` : "none"
           }), so a different deal can't be signed by mistake.</p>${
             expired

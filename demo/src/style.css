@@ -561,3 +561,27 @@ section.guide-target { border-radius: var(--r-l); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------------ code seal (before accepting) */
+.seal { --seal: var(--active); justify-self: stretch; display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--r-s); border: 1px solid color-mix(in srgb, var(--seal) 45%, transparent); background: color-mix(in srgb, var(--seal) 10%, transparent); }
+.seal-simulated { --seal: var(--info); }
+.seal-other { --seal: var(--ro); }
+.seal-unchecked { --seal: var(--grace); }
+.seal-head { display: flex; align-items: center; gap: 8px; color: var(--seal); }
+.seal-head svg { width: 18px; height: 18px; flex: none; }
+.seal-head b { font-weight: 600; }
+.seal p:last-child { color: var(--c-text); line-height: 1.45; }
+.seal code { font-family: var(--mono); font-size: 12px; }
+.seal-tag { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 99px; border: 1px solid currentColor; opacity: .85; }
+.seal-genuine { animation: seal-in .5s ease-out; }
+@keyframes seal-in { from { box-shadow: 0 0 0 6px color-mix(in srgb, var(--active) 25%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .seal-genuine { animation: none; } }
+.seal { scroll-margin-top: 96px; }
+.terms-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; justify-self: stretch; color: var(--c-text); line-height: 1.4; }
+.terms-plain li { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; }
+.terms-plain li b { font-weight: 600; }
+.terms-plain li .num { justify-self: start; color: var(--c-muted); }
+.terms-plain li span:not(.num):not(.cd):not(.unit) { grid-column: 1 / -1; padding-left: 12px; border-left: 2px solid var(--c-line); }
+.terms-note { font-size: 12.5px; }
+.terms-plain .cd { font-variant-numeric: tabular-nums; }
+.accept { scroll-margin-top: 12px; }

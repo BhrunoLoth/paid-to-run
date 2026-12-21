@@ -177,7 +177,10 @@ function renderGuide(): void {
   // Bring the next button into view once per step, not on every poll.
   if (step.id !== guideAt) {
     guideAt = step.id;
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // Accepting: show the whole card, seal first, rather than centering the button below it.
+    const card = step.id === "accept" ? target?.closest<HTMLElement>(".accept") : null;
+    if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
+    else target?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 }
 

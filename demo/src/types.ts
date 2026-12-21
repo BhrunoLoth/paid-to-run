@@ -48,6 +48,19 @@ export interface Parties {
   mediator: string | null;
 }
 
+/**
+ * Is the agreement the audited paid-to-run code? `genuine`: a fixed WASM hash
+ * equal to the audited build. `other`: different code, or code another
+ * contract can swap (CAP-85). `simulated`: the in-page mock has no code to
+ * check. `unchecked`: the check couldn't reach the chain this time.
+ */
+export interface CodeSeal {
+  state: "genuine" | "other" | "simulated" | "unchecked";
+  /** The WASM hash it runs, hex, when known. */
+  hash: string | null;
+  detail: string;
+}
+
 /** Everything both panes show, read from one ledger. */
 export interface Snapshot {
   contractId: string;
@@ -57,6 +70,8 @@ export interface Snapshot {
   /** When this snapshot was read (ms, local clock). */
   readAt: number;
   accepted: boolean;
+  /** The code check shown before the client signs. */
+  code: CodeSeal;
   parties: Parties;
   milestones: Milestone[];
   modules: string[];

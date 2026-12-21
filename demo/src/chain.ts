@@ -42,6 +42,7 @@ import {
 import { loadState, saveState, type DemoState } from "./store";
 import type {
   Action,
+  CodeSeal,
   Milestone,
   Parties,
   Role,
@@ -258,6 +259,7 @@ export class TestnetChain implements Chain {
   /** Read-only calls are simulated from a random, unfunded account. */
   private readonly viewer = Keypair.random().publicKey();
   private partiesCache = new Map<string, { parties: Parties; modules: string[] }>();
+  private codeCache = new Map<string, CodeSeal>();
   /** One SDK client per agreement: module access is read through `PaidToRun`. */
   private sdk = new Map<string, PaidToRun>();
   /** Local clock minus chain clock, in seconds, when they disagree by > 10 s. */
@@ -371,7 +373,8 @@ export class TestnetChain implements Chain {
       this.view(parties.token, "balance", [addr(who)])
         .then((r) => big(r.value))
         .catch(() => null);
-    const [access, owedV, owedC, balV, balC, balK, latest] = await Promise.all([
+    const [code, access, owedV, owedC, balV, balC, balK, latest] = await Promise.all([
+      this.codeSeal(contractId),
       readAccess(this.access(contractId), modules),
       this.view(contractId, "owed", [addr(parties.vendor)]),
       this.view(contractId, "owed", [addr(parties.client)]),
@@ -390,6 +393,7 @@ export class TestnetChain implements Chain {
       ledgerTime,
       readAt: Date.now(),
       accepted: Boolean(accR.value),
+      code,
       parties,
       milestones,
       modules,
@@ -397,6 +401,25 @@ export class TestnetChain implements Chain {
       owed: { vendor: big(owedV.value), client: big(owedC.value) },
       balances: { vendor: balV, client: balC, contract: balK },
     };
+  }
+
+  /**
+   * Compares the contract's code hash with the audited build (the SDK's
+   * `checkCode`). A fixed WASM hash can't change under this code, so a
+   * definite answer is kept; a failed check is retried on the next read.
+   */
+  private async codeSeal(contractId: string): Promise<CodeSeal> {
+    const known = this.codeCache.get(contractId);
+    if (known) return known;
+    try {
+      const c = await this.access(contractId).checkCode(AGREEMENT_WASM_HASH);
+      const hash = c.code.kind === "wasm" ? c.code.hash : c.code.kind === "external" ? c.code.hash : null;
+      const seal: CodeSeal = { state: c.genuine ? "genuine" : "other", hash, detail: c.detail };
+      if (c.code.kind === "wasm") this.codeCache.set(contractId, seal);
+      return seal;
+    } catch {
+      return { state: "unchecked", hash: null, detail: "Couldn't read the contract's code from testnet just now; it is checked again on the next refresh." };
+    }
   }
 
   /**
