@@ -5,11 +5,16 @@
 #   milestone 1  "support"  delivered, never deposited     -> read-only after grace
 # Real timers (60 s to pay, 60 s grace), no backdated dates.
 # Amounts follow the real job in dollars of the demo token (4 + 3).
+# With ASSET=CODE:ISSUER it runs on an asset that already exists instead of the
+# demo token (the client must hold 4.0000000 of it), e.g. Circle's testnet USDC:
+#   ASSET=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 ./scripts/congress-case.sh
+# and writes testnet-congress-usdc.json instead.
 # Writes deployments/local/testnet-congress.json (RECORD=1 writes the versioned
 # deployments/testnet-congress.json instead, for the agreements the README links to).
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 
+NEEDS=40000000 # the one deposit this case makes
 setup_parties
 build
 
@@ -40,8 +45,10 @@ SUPPORT=$(view "$AGREEMENT" access --module support)
 echo "stream:  $STREAM" >&2
 echo "support: $SUPPORT" >&2
 
-OUT=deployments/testnet-congress.json
-[[ ${RECORD:-0} == 1 ]] || OUT=deployments/local/testnet-congress.json
+CODE_OF_ASSET=${ASSET:-}; CODE_OF_ASSET=${CODE_OF_ASSET%%:*}
+NAME=testnet-congress${ASSET:+-${CODE_OF_ASSET,,}}.json
+OUT=deployments/$NAME
+[[ ${RECORD:-0} == 1 ]] || OUT=deployments/local/$NAME
 mkdir -p "$(dirname "$OUT")"
 cat > "$OUT" <<JSON
 {
@@ -50,6 +57,7 @@ cat > "$OUT" <<JSON
   "deployed_at": $NOW,
   "agreement": "$AGREEMENT",
   "token": "$TOKEN",
+  "asset": "${ASSET:-$CODE:$ISSUER}",
   "vendor": "$VENDOR",
   "client": "$CLIENT",
   "wasm_sha256": "$WASM_SHA",

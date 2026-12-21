@@ -68,6 +68,25 @@ setup_parties() {
   ISSUER=$(ensure_key ptr-issuer)
   echo "vendor $VENDOR" >&2; echo "client $CLIENT" >&2
 
+  # ASSET=CODE:ISSUER uses an asset that already exists (e.g. Circle's testnet
+  # USDC) instead of issuing the demo token. Nothing is minted: the client
+  # must already hold enough of it.
+  if [[ -n ${ASSET:-} ]]; then
+    log "Existing asset $ASSET"
+    TOKEN=$(st contract id asset --asset "$ASSET")
+    for who in ptr-client ptr-vendor; do
+      stellar tx new change-trust --source "$who" --line "$ASSET" --network "$NET" >/dev/null 2>&1 || true
+    done
+    local have
+    have=$(st contract invoke --id "$TOKEN" --source ptr-client -- balance --id "$CLIENT")
+    echo "token $TOKEN; the client holds ${have:-?} base units" >&2
+    if [[ -n ${NEEDS:-} ]] && ! [[ ${have:-0} =~ ^[0-9]+$ && $have -ge $NEEDS ]]; then
+      echo "the client needs at least $NEEDS base units of $ASSET to run this case" >&2
+      return 1
+    fi
+    return 0
+  fi
+
   log "Demo dollar token $CODE (7 decimals)"
   local asset="$CODE:$ISSUER"
   stellar contract asset deploy --asset "$asset" --source ptr-issuer --network "$NET" >/dev/null 2>&1 || true
