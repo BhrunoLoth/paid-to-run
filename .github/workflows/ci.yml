@@ -71,3 +71,58 @@ jobs:
       # Every argument the demo sends matches the contract's own spec.
       - run: npm run check:encoding ../wasm/agreement.wasm
         working-directory: demo
+  # The whole demo clicked through in mock mode, plus the testnet path's failure
+  # modes with the network cut: 114 checks, screenshots kept as an artifact.
+  walkthrough:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            sdk/package-lock.json
+            demo/package-lock.json
+      - run: npm ci
+        working-directory: sdk
+      - run: npm ci
+        working-directory: demo
+      - run: npm run build
+        working-directory: demo
+      - name: Install Playwright (not a dependency of the demo)
+        working-directory: demo
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Click through the demo
+        working-directory: demo
+        run: |
+          npx vite preview --port 4173 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
+          node scripts/walkthrough.mjs http://localhost:4173/ shots   # exits 1 if any check fails
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walkthrough-screenshots
+          path: demo/shots
+  # What CI builds is compared above with the hash recorded in deployments/. This
+  # job closes the loop with the network: it downloads the code of both testnet
+  # agreements and compares it with the same hash. If testnet RPC is down the
+  # job says "NOT COMPARED" and passes with a warning; a real difference fails.
+  testnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stellar CLI 30.1.0
+        run: |
+          curl -sSfL -o /tmp/cli.tgz https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "3b63e324c205273d06bced9a629b8b797b39bd160c75badfc261cebf0fcba67b  /tmp/cli.tgz" | sha256sum -c -
+          tar xzf /tmp/cli.tgz -C /tmp stellar
+      - name: Compare the code on testnet with deployments/
+        run: |
+          set +e
+          STELLAR=/tmp/stellar ./scripts/check-testnet.sh
+          code=$?
+          if [ "$code" -eq 3 ]; then echo "::warning::testnet RPC was not reached; the deployed code was not compared in this run"; exit 0; fi
+          exit "$code"
