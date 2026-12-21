@@ -1,6 +1,8 @@
 # paid-to-run
 
-**A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment: it asks the contract `access(module)` and gets `Active`, `Grace`, `ReadOnly` or `Perpetual`.
+**Software that follows the payment.** The vendor's software asks one question, `access(module)`, and a Soroban contract answers `Active`, `Grace`, `ReadOnly` or `Perpetual` from what has actually been paid. The app asks it, an API in front of the app turns the answer into HTTP 402, and another contract can ask it on chain.
+
+A software vendor and a business client sign the deal once, milestone by milestone, each milestone paying for one module. After that, neither side can hold the other hostage.
 
 ![One module of the client's software following the payment: Active, Grace, ReadOnly, Active again after the deposit, Perpetual once paid in full](docs/access.gif)
 
@@ -21,7 +23,7 @@
 How it works:
 
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work. Once every milestone of a module is paid, it is `Perpetual`: the agreement can never restrict it again.
-- **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
+- **There is an escrow inside, and it is the mechanism, not the product.** An escrow answers "who gets the money?" once. This answers "what may the software do right now?" every time the software asks, for as long as it runs. The client's money waits in the contract, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
 - **The rules can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it; the vendor can only give the client more time to pay (`extend`). Before signing, the client's screen checks that the address runs this published build. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
@@ -84,7 +86,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 Everything in this repository was written during Stellar Hacks: Full Orbit. The GitHub repository was created on 18 December 2026 at 00:02 UTC, the first commit followed a minute later, and the earliest testnet deployments, in [deployments/archive](deployments/archive), are from the same night; the git history and the ledger timestamps on stellar.expert show the rest. No code comes from an earlier project. What is reused is open source and listed in the manifests (`soroban-sdk`, `@stellar/stellar-sdk`, Vite), plus the idea credited to Nick Szabo [at the end of this page](#the-idea-is-from-1997-the-care-is-new).
 
-The code and the documents were written with AI assistance (Claude, named in each commit's trailer). The product decisions and the real case are the author's, and the testnet runs were made from the author's own machine. The reviews in [AUDIT.md](AUDIT.md) are AI-assisted too, and say so. The congress case figures (26 hours, 57% paid) are the author's own account: the repository can show the case replayed on testnet, not the original invoices.
+The author directs the work: decides what is built, approves each plan before it is carried out, reviews the changes and edits parts by hand. The code and the documents were written with AI assistance (Claude, named in each commit's trailer). The real case is the author's, and the testnet runs were made from the author's own machine. The reviews in [AUDIT.md](AUDIT.md) are AI-assisted too, and say so. The congress case figures (26 hours, 57% paid) are the author's own account: the repository can show the case replayed on testnet, not the original invoices.
 
 ## How to run
 
