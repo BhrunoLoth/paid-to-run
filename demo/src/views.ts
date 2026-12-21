@@ -53,7 +53,7 @@ function link(chain: Chain, kind: "tx" | "contract", id: string, text: string): 
     : `<span class="ext mock" title="Mock chain: not on stellar.expert">${esc(text)}</span>`;
 }
 
-function btn(v: ViewState, act: string, label: string, opts: { index?: number; role?: Role | "any" | "both"; kind?: string; title?: string } = {}): string {
+function btn(v: ViewState, act: string, label: string, opts: { index?: number; role?: Role | "any" | "both"; kind?: string; title?: string; wait?: string } = {}): string {
   const key = opts.index === undefined ? act : `${act}:${opts.index}`;
   const role = opts.role;
   const signable =
@@ -65,8 +65,9 @@ function btn(v: ViewState, act: string, label: string, opts: { index?: number; r
           ? v.canSign(role)
           : true;
   const isBusy = v.busy === key;
-  const disabled = !!v.busy || !signable;
-  const title = !signable ? "This browser doesn't hold the key that signs this" : opts.title ?? "";
+  // `wait`: the contract would refuse it right now; say why instead of letting it fail.
+  const disabled = !!v.busy || !signable || !!opts.wait;
+  const title = !signable ? "This browser doesn't hold the key that signs this" : opts.wait ?? opts.title ?? "";
   return `<button class="btn ${opts.kind ?? ""} ${isBusy ? "is-busy" : ""}" data-act="${act}" ${
     opts.index !== undefined ? `data-index="${opts.index}"` : ""
   } ${disabled ? "disabled" : ""} ${title ? `title="${esc(title)}"` : ""}>${isBusy ? `<span class="spin"></span>${esc(v.busyLabel)}` : esc(label)}</button>`;
@@ -186,12 +187,21 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
 
   const open = !st.closed;
   // The button that moves the milestone forward now is the primary one.
-  const releaseReady = deposited && delivered && (m.disputedAt ? v.now >= m.disputedAt + disputePeriod(hasMed) : v.now >= reviewEnds(m));
+  const releaseAt = m.disputedAt ? m.disputedAt + disputePeriod(hasMed) : reviewEnd;
+  const releaseReady = deposited && delivered && v.now >= releaseAt;
+  const releaseWait = !deposited
+    ? "Waiting for the client's deposit"
+    : m.disputedAt
+      ? `Disputed: opens ${disputeDays(hasMed)} days after the dispute, then splits in half`
+      : "Opens when the review window ends";
   const actions = open
     ? [
         s.accepted ? btn(v, "deliver", delivered ? "Deliver a fix" : "Deliver", { index: i, role: "vendor", kind: releaseReady || (delivered && !m.disputedAt) ? "" : "primary" }) : "",
         !deposited ? btn(v, "extend", "Extend due", { index: i, role: "vendor" }) : "",
-        delivered ? btn(v, "release", "Release payment (after review)", { index: i, role: "any", kind: releaseReady ? "primary" : "", title: "Anyone can send this once the review window ends" }) : "",
+        delivered
+          ? btn(v, "release", "Release payment (after review)", { index: i, role: "any", kind: releaseReady ? "primary" : "", title: "Anyone can send this once the review window ends", wait: releaseReady ? undefined : releaseWait }) +
+            (!releaseReady && deposited ? `<span class="btn-wait">opens in ${cd(releaseAt, "now")}</span>` : "")
+          : "",
         deposited ? btn(v, "settle", "Split by agreement (both sign)", { index: i, role: "both", title: "Vendor and client both sign one split" }) : "",
       ].join("")
     : "";

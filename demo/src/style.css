@@ -137,6 +137,7 @@ svg { width: 14px; height: 14px; flex: none; }
 .btn.big { height: 42px; padding: 0 20px; font-size: 15px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.is-busy { opacity: 1; }
+.btn-wait { font-size: 12.5px; color: var(--v-muted); white-space: nowrap; align-self: center; margin-left: -4px; }
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; display: inline-block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

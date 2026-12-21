@@ -20,7 +20,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 
-// Error toasts stay 6.5 s: a toast from an earlier step (the deliberate early release) would sit
+// Error toasts stay 6.5 s: a toast from an earlier step (a deliberate failure) would sit
 // over the next state's screenshot, so state shots clear them; `keepToasts` is for shots of a toast.
 const shot = async (name, settle = 1500, { keepToasts = false } = {}) => {
   await page.evaluate(() => document.querySelectorAll(".pane").forEach((p) => (p.scrollTop = 0)));
@@ -89,11 +89,10 @@ expect(await page.locator('[data-act="release"][data-index="1"]', { hasText: "Re
 expect(await page.locator('[data-act="settle"][data-index="1"]', { hasText: "Split by agreement (both sign)" }).isVisible(), "settle button says 'Split by agreement (both sign)'");
 expect(await page.locator('.ms[data-ms="1"] .help').isVisible(), "helper text is visible, not only a tooltip");
 expect(/client approves this delivery/.test(await page.locator('.ms[data-ms="1"] .next').innerText()), "vendor card shows the next step");
-// Release before the review window ends: the contract refuses (TooEarly).
-await click('[data-act="release"][data-index="1"]');
-await idle();
-expect(/Review window still open/.test(await firstLog()), "release too early shows a human error");
-await shot("05-too-early", 1500, { keepToasts: true });
+// Before the review window ends the contract would refuse (TooEarly): the button says so instead.
+expect(await page.locator('[data-act="release"][data-index="1"]').isDisabled(), "release is off while the review window is open");
+expect(/opens in/.test(await page.locator('.ms[data-ms="1"] .btn-wait').innerText()), "release shows when it opens");
+await shot("05-too-early", 1500);
 await click('[data-act="approve"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
 await click('dialog [type="submit"]');
@@ -149,9 +148,8 @@ await page.waitForSelector("dialog[open]");
 await shot("11-split-dialog", 300);
 await page.keyboard.press("Escape");
 await clock(31 * 86400);
-await click('[data-act="release"][data-index="0"]');
-await idle();
-expect(/Disputed: the deposit waits/.test(await firstLog()) && !(await msOf(0)).released, "with a mediator, 31 days aren't enough: release is refused (Disputed)");
+expect(await page.locator('[data-act="release"][data-index="0"]').isDisabled() && !(await msOf(0)).released, "with a mediator, 31 days aren't enough: release stays off");
+expect(/60 days/.test(await page.locator('[data-act="release"][data-index="0"]').getAttribute("title")), "the disabled release says it opens 60 days after the dispute");
 await clock(30 * 86400);
 await click('[data-act="release"][data-index="0"]');
 await idle();
