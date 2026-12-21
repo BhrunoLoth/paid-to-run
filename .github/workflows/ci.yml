@@ -7,18 +7,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1 # same as rust-toolchain.toml
           targets: wasm32v1-none
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      # Same build the Stellar CLI runs, without installing the CLI.
-      - run: cargo build --locked --release --target wasm32v1-none -p agreement
-        env:
-          STELLAR_CLI_VERSION: 30.0.1
+      # Rebuild the contract exactly as it was deployed and check it is the same WASM
+      # the testnet agreements run (wasm_sha256 in deployments/).
+      - name: Rebuild the deployed WASM
+        run: |
+          curl -sSfL -o /tmp/cli.tgz https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "3b63e324c205273d06bced9a629b8b797b39bd160c75badfc261cebf0fcba67b  /tmp/cli.tgz" | sha256sum -c -
+          tar xzf /tmp/cli.tgz -C /tmp stellar
+          /tmp/stellar contract build
+          built=$(sha256sum target/wasm32v1-none/release/agreement.wasm | cut -d' ' -f1)
+          deployed=$(jq -r .wasm_sha256 deployments/testnet.json)
+          echo "built $built, deployed $deployed"
+          test "$built" = "$deployed"
       - uses: actions/upload-artifact@v4
         with:
           name: agreement-wasm

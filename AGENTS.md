@@ -2,7 +2,7 @@
 
 How to check, build, test and run this repository on Stellar testnet. Run commands from the repository root.
 
-Requirements: Rust with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later, Node 22.12 or later, network access to Stellar testnet.
+Requirements: Rust (the version in `rust-toolchain.toml`, installed by rustup on first use) with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later (30.1.0 to rebuild the deployed bytes), Node 22.12 or later, network access to Stellar testnet.
 
 ## Fast path: about 60 seconds, no Rust needed
 
@@ -14,6 +14,19 @@ node dist/cli.js status $(node -p "require('../deployments/testnet-congress.json
 ```
 
 Expected: `stream: perpetual (chain)` (paid in full) and `support: readonly (chain)` (delivered, never paid). If the line ends in `(offline)` and the command exits with code 3, testnet RPC wasn't reachable: the state shown is the SDK's offline rule, not the chain's answer.
+
+## Check that testnet runs this source: about 3 minutes
+
+The deployed contract can be rebuilt byte for byte. With Stellar CLI 30.1.0 and the Rust version pinned in `rust-toolchain.toml`:
+
+```bash
+stellar contract build
+sha256sum target/wasm32v1-none/release/agreement.wasm
+stellar contract fetch --id $(node -p "require('./deployments/testnet-congress.json').agreement") --network testnet -o /tmp/deployed.wasm
+sha256sum /tmp/deployed.wasm
+```
+
+Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. CI rebuilds it on every push and fails if the hash differs.
 
 ## Full path: about 11 minutes, most of it compiling Rust the first time
 

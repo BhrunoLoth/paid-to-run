@@ -21,7 +21,7 @@ How it works:
 
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work. Once every milestone of a module is paid, it is `Perpetual`: the agreement can never restrict it again.
 - **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
-- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
+- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
 |---|---|
@@ -120,7 +120,7 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md) |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source, checked by CI |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 9 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
@@ -130,7 +130,7 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 
 ## How to run
 
-Requirements: Rust with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later, Node 22.12 or later for the SDK.
+Requirements: Rust (pinned in `rust-toolchain.toml`) with the `wasm32v1-none` target, Stellar CLI 30.0.1 or later (30.1.0 to rebuild the deployed bytes), Node 22.12 or later for the SDK.
 
 ```bash
 cargo test                        # contract unit tests

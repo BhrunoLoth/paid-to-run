@@ -1,0 +1,6 @@
+# The deployed WASM (sha256 189efe73…) was built with this compiler and
+# stellar-cli 30.1.0; pinning it lets anyone rebuild the same bytes.
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32v1-none"]
+components = ["rustfmt", "clippy"]
