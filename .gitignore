@@ -7,3 +7,4 @@ sdk/dist/
 sdk/dist-test/
 test_snapshots/
 deployments/local/
+*.tgz

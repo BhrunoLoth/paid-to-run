@@ -116,6 +116,7 @@ svg { width: 14px; height: 14px; flex: none; }
 .tag-view { color: var(--grace); font-size: 12.5px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--grace) 40%, transparent); border-radius: 99px; }
 
 /* ------------------------------------------------------------- buttons */
+a.btn { text-decoration: none; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 32px; padding: 0 13px;

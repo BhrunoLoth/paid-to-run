@@ -67,7 +67,7 @@ Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d5
 3. `stellar contract build`
 4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
 5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)
-6. `cd sdk && npm ci && npm test` (expected: 45 tests pass)
+6. `cd sdk && npm ci && npm test` (expected: 51 tests pass)
 7. `node dist/cli.js status <agreement from step 5> stream support --network testnet` (expected: `stream: perpetual`, `support: readonly`)
 
 The scripts write under `deployments/local/` (ignored by git). `RECORD=1` writes the versioned files in `deployments/` instead; that is how the agreements linked from the README were recorded.

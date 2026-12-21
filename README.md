@@ -138,11 +138,11 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 | Piece | State |
 |---|---|
 | Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 71 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/`, and [anyone can compare it with the bytes on testnet](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes) |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 45 unit tests |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 51 unit tests; installs into another project as a package ([sdk/README.md](sdk/README.md)) |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
-| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (113 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (114 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 
 ### What was built during the hackathon
@@ -168,15 +168,16 @@ Web demo: `cd demo && npm ci && npm run dev`, then open http://localhost:5173 an
 
 The scripts issue their own demo dollar token (`PTRUSD`), so they run without faucets or captchas. Any Stellar asset contract works as the agreement's token, including Circle's USDC.
 
-Using the SDK in the vendor's software:
+Using the SDK in the vendor's software (it isn't on npm yet; [sdk/README.md](sdk/README.md#install) installs it into another project from a tarball in three commands):
 
 ```ts
 import { PaidToRun } from "paid-to-run-sdk";
-const ptr = new PaidToRun({ contractId, network: "testnet", offlinePolicy: "closed" });
+import { fileStore } from "paid-to-run-sdk/store";
+const ptr = new PaidToRun({ contractId, network: "testnet", offlinePolicy: "closed", store: fileStore("./paid-to-run-state.json") });
 if (!(await ptr.canWrite("inventory"))) showReadOnlyBanner(); // reads and exports keep working
 ```
 
-Offline policy: the SDK keeps the last chain answer for 72 hours when the network is down. After that, `"open"` (default, for software on the client's machines) reports `grace`, a warning, and never locks anyone out over a network problem. `"closed"` (for software the vendor hosts) reports `readonly`.
+Offline policy: the SDK keeps the last chain answer for 72 hours when the network is down. After that, `"open"` (default, for software on the client's machines) reports `grace`, a warning, and never locks anyone out over a network problem. `"closed"` (for software the vendor hosts) reports `readonly`. The last answer lives in memory; pass a `store` (a file, `localStorage`, anything with `getItem` and `setItem`) and it survives a restart too. Without one, a server that restarts while the RPC is down starts from nothing: read-only under the closed rule, `active` under the open one.
 
 ## HTTP 402 Payment Required
 
@@ -248,7 +249,7 @@ Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code 
 - **A delivery hash proves when something was delivered, not what it was worth.**
 - **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time. The contract only accepts a Stellar Asset Contract (such as USDC's), so neither party controls how the token behaves; the issuer keeps its own powers (freeze, clawback, minting). A payout to a frozen account doesn't block the other side: it waits in the contract for `withdraw`.
 - **The agreement must be kept alive.** When less than 30 days of life are left, any state change or a `bump` (anyone can call it) extends it to about six months. One left untouched for longer is archived (funds stay safe) and must be restored before it answers again.
-- **The offline rule lives in memory.** The SDK keeps the last chain answer only while the app runs. With the open rule (the default), an app that has never reached the chain treats a module as `Active`; with the closed rule, as read-only, and the HTTP 402 guard answers 503 to writes until the chain answers once (unless `allowUnverifiedWrites` is set). A vendor who hosts the software controls that network path; a client who runs it can cut it, which is the self-hosted case above.
+- **The offline rule lives in memory unless you give it a store.** By default the SDK keeps the last chain answer only while the app runs; with a `store` it survives a restart, and is then as trustworthy as the machine holding it. With the open rule (the default), an app that has never reached the chain and has nothing stored treats a module as `Active`; with the closed rule, as read-only, and the HTTP 402 guard answers 503 to writes until the chain answers once (unless `allowUnverifiedWrites` is set). A vendor who hosts the software controls that network path; a client who runs it can cut it, which is the self-hosted case above.
 - **Deposits are held by the contract** until they are released or refunded. Only the rules above move them.
 
 ## Legal design

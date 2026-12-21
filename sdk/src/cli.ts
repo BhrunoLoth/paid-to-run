@@ -30,6 +30,11 @@ const USAGE = `usage: paid-to-run status <contractId> <module...> [--network tes
        paid-to-run inspect <contractId> [--network testnet|mainnet]
        paid-to-run statement <contractId> [--lang en|pt] [--network testnet|mainnet]`;
 const known = ["status", "verify", "inspect", "statement"];
+// Asking for help is not an error: usage on stdout, exit 0.
+if (process.argv.slice(2).some((a) => a === "--help" || a === "-h") || cmd === "help") {
+  console.log(USAGE);
+  process.exit(0);
+}
 if (
   !contractId ||
   !known.includes(cmd) ||

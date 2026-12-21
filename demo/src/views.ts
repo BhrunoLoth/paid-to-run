@@ -552,9 +552,10 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <div class="setup-actions">
       ${steps && !error ? "" : `<button class="btn primary big" data-act="setup">${error ? "Retry setup" : resumable ? "Resume setup" : "New demo agreement"}</button>`}
       <button class="btn big ghost" data-act="open">Open existing agreement</button>
+      ${error && !mock ? `<a class="btn big ghost" id="try-mock" href="?mock=1">Run it without a network (mock)</a>` : ""}
     </div>
     ${list}
-    ${error ? `<p class="setup-err">${esc(error)}</p>` : ""}
+    ${error ? `<p class="setup-err">${esc(error)}${mock ? "" : " The mock runs the same contract rules in this page, labelled as a mock, with nothing sent to the network."}</p>` : ""}
     <p class="fine">${
       mock
         ? "Mock chain: the contract's rules run in this page, with a clock you can speed up. Nothing touches the network."

@@ -139,6 +139,16 @@ export interface BuildCheck {
 /** Reads `access(module)` from the chain. Injectable for tests. */
 export type AccessReader = (module: string) => Promise<{ state: AccessState; until: number | null }>;
 
+/**
+ * Where the last chain answer is kept so it survives a restart. The shape of
+ * `localStorage`, so a browser passes that; on a server, `fileStore(path)`
+ * from `paid-to-run-sdk/store`. Calls may be async (Redis, a database).
+ */
+export interface AccessStore {
+  getItem(key: string): string | null | undefined | Promise<string | null | undefined>;
+  setItem(key: string, value: string): void | Promise<void>;
+}
+
 export interface PaidToRunOptions {
   contractId: string;
   network?: "testnet" | "mainnet";
@@ -161,6 +171,15 @@ export interface PaidToRunOptions {
    *   hosts (SaaS), where the vendor controls the network path.
    */
   offlinePolicy?: "open" | "closed";
+  /**
+   * Keep the last chain answer here too, not only in memory. Without it the
+   * offline rule starts from nothing after a restart: `"closed"` would turn a
+   * paid module read-only during an RPC outage, and `"open"` would report
+   * `active` for an unpaid one. A stored answer is used only when the chain
+   * can't be reached, never instead of asking, and a store that fails is
+   * ignored. It is as trustworthy as the machine it sits on.
+   */
+  store?: AccessStore;
   /**
    * Give up on an RPC call after this long and treat it like a network
    * failure (the offline rule applies). Default 15 s. A hung RPC never
@@ -230,6 +249,9 @@ export class PaidToRun {
   private readonly offlinePolicy: "open" | "closed";
   private readonly cache = new Map<string, { state: AccessState; until: number | null; at: number }>();
   private readonly inFlight = new Map<string, Promise<AccessInfo>>();
+  private readonly store?: AccessStore;
+  /** Modules whose stored answer was already looked up, so the store is read once each. */
+  private readonly restored = new Set<string>();
 
   constructor(opts: PaidToRunOptions) {
     const net = DEFAULTS[opts.network ?? "testnet"];
@@ -240,6 +262,7 @@ export class PaidToRun {
     this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
     this.offlinePolicy = opts.offlinePolicy ?? "open";
+    this.store = opts.store;
     // Built now unless a reader is injected (tests), so a bad contract ID is a constructor error, not "offline".
     const rpcUrl = opts.rpcUrl ?? net.rpcUrl;
     const passphrase = opts.networkPassphrase ?? net.passphrase;
@@ -338,21 +361,57 @@ export class PaidToRun {
     try {
       const fresh = await this.reader(module);
       this.cache.set(module, { ...fresh, at: now });
+      await this.remember(module, { ...fresh, at: now });
       return { module, ...fresh, source: "chain", checkedAt: now };
     } catch (err) {
       // A wrong module or contract is a real error, not a network problem.
       if (err instanceof AgreementError) throw err;
       const closed = this.offlinePolicy === "closed";
-      if (!hit) {
+      // Nothing in memory (a restart): the stored answer, if any, is the last thing the chain said.
+      const last = hit ?? (await this.recall(module));
+      if (!last) {
         return { module, state: closed ? "readonly" : "active", until: null, source: "offline", checkedAt: null };
       }
-      const stale = now - hit.at > this.offlineMaxAgeMs;
-      let state = hit.state;
+      const stale = now - last.at > this.offlineMaxAgeMs;
+      let state = last.state;
       if (stale && state !== "perpetual") state = worst(state, closed ? "readonly" : "grace");
       // The chain said when the state changes next; that deadline passes offline too.
       // Open rule: a due date passing only warns (grace). Closed rule: grace ends in read-only.
-      if (hit.until !== null && now > hit.until && state !== "perpetual") state = worst(state, state === "active" ? "grace" : closed ? "readonly" : state);
-      return { module, state, until: hit.until, source: "offline", checkedAt: hit.at };
+      if (last.until !== null && now > last.until && state !== "perpetual") state = worst(state, state === "active" ? "grace" : closed ? "readonly" : state);
+      return { module, state, until: last.until, source: "offline", checkedAt: last.at };
+    }
+  }
+
+  private storeKey(module: string): string {
+    return `paid-to-run:${this.network}:${this.contractId}:${module}`;
+  }
+
+  /** Writes the chain's answer to the store. A store that fails never breaks `access()`. */
+  private async remember(module: string, answer: { state: AccessState; until: number | null; at: number }): Promise<void> {
+    if (!this.store) return;
+    try {
+      await this.store.setItem(this.storeKey(module), JSON.stringify(answer));
+    } catch {
+      /* a full disk or a blocked localStorage is not the caller's problem */
+    }
+  }
+
+  /** The stored answer for a module, read once and only if it has the right shape. */
+  private async recall(module: string): Promise<{ state: AccessState; until: number | null; at: number } | undefined> {
+    if (!this.store || this.restored.has(module)) return undefined;
+    this.restored.add(module);
+    try {
+      const raw = await this.store.getItem(this.storeKey(module));
+      if (!raw) return undefined;
+      const v = JSON.parse(raw) as { state?: unknown; until?: unknown; at?: unknown };
+      const okState = typeof v.state === "string" && v.state in RANK;
+      const okUntil = v.until === null || (typeof v.until === "number" && Number.isFinite(v.until));
+      if (!okState || !okUntil || typeof v.at !== "number" || !Number.isFinite(v.at)) return undefined;
+      const hit = { state: v.state as AccessState, until: v.until as number | null, at: v.at };
+      this.cache.set(module, hit);
+      return hit;
+    } catch {
+      return undefined;
     }
   }
 

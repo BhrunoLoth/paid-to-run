@@ -379,6 +379,7 @@ if (process.env.OFFLINE_CHECK !== "0") {
   const keys = await p2.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet") ?? "{}"));
   expect(!!keys.keys?.vendor && !!keys.keys?.client && !!keys.keys?.issuer && !!keys.keys?.mediator, "keys (vendor, client, issuer, mediator) were created and kept for a retry");
   expect((await p2.locator('.overlay [data-act="setup"]').innerText()) === "Retry setup", "failed setup offers 'Retry setup'");
+  expect((await p2.locator("#try-mock").getAttribute("href")) === "?mock=1", "a failed testnet setup also offers the mock, for a visitor behind a firewall");
   await p2.screenshot({ path: `${out}/15-testnet-offline-setup.png` });
   console.log("shot 15-testnet-offline-setup");
   // A setup that stopped part-way before mediators existed: Resume keeps its keys, adds the mediator's and funds it.
