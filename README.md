@@ -2,9 +2,9 @@
 
 **A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment: it asks the contract `access(module)` and gets `Active`, `Grace`, `ReadOnly` or `Perpetual`.
 
-![The client's software reading the contract: the unpaid Inventory module is read-only, with export still working; the Reports module, paid in full, is the client's for good](docs/demo-readonly.png)
+![One module of the client's software following the payment: Active, Grace, ReadOnly, Active again after the deposit, Perpetual once paid in full](docs/access.gif)
 
-*The [web demo](demo): the vendor's console (left) and the client's software (right) read the same agreement. Inventory's milestone is unpaid and past its grace period, so it is read-only and export still works; Reports was paid in full, so it is the client's for good. Shown in mock mode; the same page creates and runs a real agreement on testnet.*
+*One module of the client's software in the [web demo](demo), asking the agreement what it may do. Shown in mock mode with the clock sped up; the same page creates and runs a real agreement on testnet, and the mock's rules are [checked against the contract](conformance/README.md).*
 
 **Check it in 60 seconds**
 
@@ -15,10 +15,8 @@
   cd sdk && npm ci && npm run build
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
-- **Or let an API answer it:** a write to `support` gets [HTTP 402 Payment Required](#http-402-payment-required) naming the agreement; a read still gets 200.
-- **Or let another contract ask it:** [a contract that follows `support`](https://stellar.expert/explorer/testnet/contract/CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG) refuses writes with error #402, in the same transaction, with no server in between ([how](#on-chain-too-a-contract-that-follows-the-payment)).
-- **Check a contract before signing, or get its statement:** `paid-to-run inspect` says whether an address runs the published code and spells out its terms; `paid-to-run statement --lang pt` prints a receipt or a payment notice ([how](#before-signing-and-after-inspect-and-statement)).
 - **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
+- **Three more ways to ask the same question:** an API in front of the module answers a write with [HTTP 402 Payment Required](#http-402-payment-required); [another contract](#on-chain-too-a-contract-that-follows-the-payment) refuses the write on chain, with no server in between; and `paid-to-run inspect` / `statement` [check an agreement before signing and print its receipt or payment notice](#before-signing-and-after-inspect-and-statement).
 
 How it works:
 
@@ -39,19 +37,6 @@ How it works:
 
 > **Status:** built for Stellar Hacks: Full Orbit (December 2026), running on Stellar testnet. The table under [Status](#status) says what is done, what is only checked in simulation and what is not protected, and it is kept true.
 
-How one milestone moves:
-
-```text
-deposit ─┬─ deliver ─┬─ client approves the hash ─────────► vendor paid
-         │           ├─ review window ends, no dispute ────► vendor paid (anyone can trigger it)
-         │           └─ client disputes ─┬─ approve / settle ─► vendor paid, or split as both sign
-         │                               ├─ mediator rules ─────► split as the mediator decides
-         │                               └─ 30 days (60 with a mediator), nothing ─► half each, module read-only
-         └─ nothing delivered by the deadline ─ refund ────► client gets it back
-```
-
-The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery. Sending a new delivery doesn't erase a dispute: the client approves the fix by its hash.
-
 ## Why this exists
 
 Built by Valhalla Over Digital, a Brazilian software house, from its own collections problem. One real job: 26 hours of live-stream and speaker support for a two-day international congress, delivered in full. 57% was paid. The rest took more than a month of chasing, screenshots and an out-of-court notice. The amount was small, which is the point: **when a debt is small, collecting it costs more than it's worth**, so the vendor gives up or loses days. Recurring fees for systems already delivered have the same problem: chasing payments and matching receipts by hand.
@@ -66,19 +51,11 @@ It isn't just us:
 
 Billing platforms can tell the software what was paid (Stripe Entitlements does), but the vendor controls them, so the client has no protection from a vendor who controls the software. Escrow services protect the money but tell the software nothing. paid-to-run puts both in one contract that both sides can read.
 
-## The idea is from 1997. The care is new.
+## Who it's for
 
-In 1997 Nick Szabo, who coined the term "smart contract", described a car bought on credit: if the payments stop, control of the car goes back to the bank, and once the loan is paid the lien is removed for good. He also warned that "it would be rude to revoke operation of the car while it's doing 75 down the freeway" ([Smart Contracts: Formalizing and Securing Relationships on Public Networks](https://firstmonday.org/ojs/index.php/fm/article/download/548/469?inline=1), First Monday, 1997).
+Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
 
-The blunt versions of that idea exist, and show what goes wrong:
-
-- About two million US cars had starter-interrupt devices by 2014, in about a quarter of subprime auto loans. One driver said hers shut down on the freeway ([CNBC, 2014](https://www.cnbc.com/2014/09/25/miss-a-payment-good-luck-moving-that-car.html)).
-- In a CGAP survey, 63% wanted pay-as-you-go solar. Once the remote lockout was explained, 40% did ([CGAP, 2018](https://cgap.org/node/3144)).
-- A switch one side hides in the code ends in court: in 2025 a US developer was sentenced to four years in prison for code that locked his employer's users out ([US Department of Justice](https://www.justice.gov/opa/pr/chinese-national-who-deployed-kill-switch-code-employers-network-sentenced-four-years-prison)).
-
-paid-to-run is the careful version. Both sides sign the rule in the open, before any work starts. Nothing stops "at 75": an unpaid module gets a grace period, then turns read-only, and reading and exporting data always work. Only the overdue module is affected. A module paid in full is the client's for good, which is Szabo's lien removed, provably.
-
-It also works both ways. The economist Oliver Williamson showed that deals hold when each side gives the other a hostage ("Credible Commitments: Using Hostages to Support Exchange", American Economic Review, 1983). Here the client's hostage is the deposit, held by the contract. The vendor's hostage is its leverage: work delivered late restricts nothing, and a client who contests a delivery isn't locked out while it's decided.
+**How the client pays.** The client needs a Stellar account that holds the agreement's token (for USDC, a trustline) and buys USDC at an exchange or through a Stellar anchor. The client doesn't have to pay from that account: `deposit(from, index)` takes the payer's own signature, so a finance team or a payment partner can fund a milestone for the client. Refunds still go to the client. Paying in reais through Pix via a local anchor is on the roadmap.
 
 ## What each side gets
 
@@ -88,52 +65,6 @@ It also works both ways. The economist Oliver Williamson showed that deals hold 
 | If the other side stalls | An unpaid module falls to read-only by itself, with no collection calls | Gets the deposit back if nothing is delivered on time |
 | If they disagree | A neutral mediator they both named decides; nobody can stall forever (half each after 30 or 60 days, module read-only) | Can dispute inside the review window; silence no longer pays; the mediator looks at what was asked and what was delivered |
 | Always | A public record of terms, deliveries and payments | Data is never deleted; read and export always work |
-
-## Who it's for
-
-Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
-
-**How the client pays.** The client needs a Stellar account that holds the agreement's token (for USDC, a trustline) and buys USDC at an exchange or through a Stellar anchor. The client doesn't have to pay from that account: `deposit(from, index)` takes the payer's own signature, so a finance team or a payment partner can fund a milestone for the client. Refunds still go to the client. Paying in reais through Pix via a local anchor is on the roadmap.
-
-## How it makes money
-
-The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
-
-Planned launch price, not on sale yet and still being validated with software houses: **R$ 390 per agreement, or R$ 990 a month for up to 10 active agreements.** On a R$ 30 thousand project that is 1.3%, and it stays R$ 390 on a R$ 300 thousand one. For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
-
-## Why Stellar
-
-- **USDC is issued on Stellar.** Circle issues USDC directly on Stellar (no bridge), and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire. The congress case [runs on Circle's testnet USDC](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M) with the same contract code.
-- **Only Stellar Asset Contracts are accepted.** The constructor checks that the token's code is a Stellar Asset Contract, so no party, not even the vendor, controls how the payment token behaves. Tokens that take a fee on transfer are refused at deposit, and a payout blocked by the issuer waits in the contract for `withdraw` instead of blocking the other side.
-- **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. On testnet the public RPC is free; on mainnet the vendor uses an RPC provider. Only state changes (deposit, deliver, approve, dispute) are transactions.
-- **Contracts can ask, not only servers.** `access(module)` is an ordinary contract function, so another Soroban contract calls it inside its own transaction and acts on the answer in the same step, with no oracle and no server to trust ([an example on testnet](#on-chain-too-a-contract-that-follows-the-payment)).
-- **Terms fixed at creation.** A Soroban constructor stores the terms when the contract is created, and the contract has no function that replaces its own code.
-- **It lives as long as the deal.** When less than 30 days of life are left, every state change, or a `bump` that anyone can call, extends the agreement to about 180 days.
-
-## Not a marketplace: the infrastructure of the contract you already close
-
-paid-to-run doesn't find clients or freelancers. It's for a software house and a business that already agreed on a project, usually off any platform, and want that agreement to enforce itself: money waits in a contract, a neutral mediator they pick settles disputes, and the delivered software follows the payment.
-
-**Direct competitors: on-chain milestone escrows.** Holding money and naming an arbiter is common ground; none of them tells the delivered software what was paid.
-
-| | Who decides a dispute | Tells the software what was paid |
-|---|---|---|
-| [Trustless Work](https://docs.trustlesswork.com/trustless-work/technology-overview/roles-in-trustless-work) | a dispute resolver address set per escrow | no |
-| [Otorga](https://github.com/RaYYeR220/otorga) (built on Trustless Work) | one named arbiter; its README says there is no fallback if the arbiter disappears | no |
-| [Pacta](https://github.com/ralphcoins/pacta) | a jury of staked jurors, by majority | no |
-| [LinkBayar](https://github.com/lembang78/linkbayar) | an arbiter | once: a paid link unlocks content |
-| [SealedMilestone](https://github.com/pikyoe/sealed-milestone) | an arbiter; silence pays, a deadline refunds, half each if the arbiter doesn't decide in 14 days | no |
-| **paid-to-run** | an optional mediator both sides named, or a split both sign; if nobody acts, half each after 30 days (60 with a mediator) | **yes, continuously**: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
-
-**What a software house and its client use today instead.**
-
-| Today | What goes wrong | What paid-to-run changes |
-|---|---|---|
-| A contract with a down payment, then collections and court | Small debts cost more to collect than they're worth; the client has no guarantee the work comes | The money is committed before work starts; an unpaid module restricts itself; nobody goes to court over a small milestone |
-| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No percentage of the project and no platform in the middle; disputes go to a mediator the two choose |
-| The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
-
-Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
 
 ## Status
 
@@ -151,7 +82,7 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 
 ### What was built during the hackathon
 
-Everything in this repository was written during Stellar Hacks: Full Orbit. The GitHub repository was created on 18 December 2026 at 00:02 UTC, the first commit followed a minute later, and the earliest testnet deployments, in [deployments/archive](deployments/archive), are from the same night; the git history and the ledger timestamps on stellar.expert show the rest. No code comes from an earlier project. What is reused is open source and listed in the manifests (`soroban-sdk`, `@stellar/stellar-sdk`, Vite), plus the idea credited above to Nick Szabo.
+Everything in this repository was written during Stellar Hacks: Full Orbit. The GitHub repository was created on 18 December 2026 at 00:02 UTC, the first commit followed a minute later, and the earliest testnet deployments, in [deployments/archive](deployments/archive), are from the same night; the git history and the ledger timestamps on stellar.expert show the rest. No code comes from an earlier project. What is reused is open source and listed in the manifests (`soroban-sdk`, `@stellar/stellar-sdk`, Vite), plus the idea credited to Nick Szabo [at the end of this page](#the-idea-is-from-1997-the-care-is-new).
 
 The code and the documents were written with AI assistance (Claude, named in each commit's trailer). The product decisions and the real case are the author's, and the testnet runs were made from the author's own machine. The reviews in [AUDIT.md](AUDIT.md) are AI-assisted too, and say so. The congress case figures (26 hours, 57% paid) are the author's own account: the repository can show the case replayed on testnet, not the original invoices.
 
@@ -168,9 +99,22 @@ cd sdk && npm ci && npm test
 node dist/cli.js status <AGREEMENT_ID> stream support --network testnet
 ```
 
+![The client's software reading the contract: the unpaid Inventory module is read-only, with export still working; the Reports module, paid in full, is the client's for good](docs/demo-readonly.png)
+
+*The [web demo](demo): the vendor's console (left) and the client's software (right) read the same agreement. Inventory's milestone is unpaid and past its grace period, so it is read-only and export still works; Reports was paid in full, so it is the client's for good. Shown in mock mode.*
+
 Web demo: `cd demo && npm ci && npm run dev`, then open http://localhost:5173 and click **New demo agreement** (about 20 seconds on testnet). `?mock=1` runs it without a network.
 
 The scripts issue their own demo dollar token (`PTRUSD`), so they run without faucets or captchas. Any Stellar asset contract works as the agreement's token: `ASSET=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 ./scripts/congress-case.sh` runs the case on Circle's testnet USDC (the client account must already hold 4 USDC), which is how [this agreement](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M) was made.
+
+The client doesn't need a page of ours to sign. The demo signs with throwaway keys to stay one click long, but `accept`, `deposit`, `approve` and `dispute` are ordinary contract calls: the client makes them with their own key from the Stellar CLI (these are the calls `scripts/congress-case.sh` sends) or from any wallet that signs Soroban transactions.
+
+```bash
+stellar contract invoke --id <AGREEMENT_ID> --source <client-key> --network testnet -- accept --token <TOKEN_ID> --total <SUM_OF_MILESTONES>
+stellar contract invoke --id <AGREEMENT_ID> --source <client-key> --network testnet -- deposit --from <CLIENT_ADDRESS> --index 0
+```
+
+`paid-to-run inspect <AGREEMENT_ID>` says first whether the address runs the published code, then prints the token and the total to restate (`--total` takes base units: 7 decimals for a Stellar asset, so 7.00 is `70000000`).
 
 Using the SDK in the vendor's software (it isn't on npm yet; [sdk/README.md](sdk/README.md#install) installs it into another project from a tarball in three commands):
 
@@ -183,9 +127,24 @@ if (!(await ptr.canWrite("inventory"))) showReadOnlyBanner(); // reads and expor
 
 Offline policy: the SDK keeps the last chain answer for 72 hours when the network is down. After that, `"open"` (default, for software on the client's machines) reports `grace`, a warning, and never locks anyone out over a network problem. `"closed"` (for software the vendor hosts) reports `readonly`. The last answer lives in memory; pass a `store` (a file, `localStorage`, anything with `getItem` and `setItem`) and it survives a restart too. Without one, a server that restarts while the RPC is down starts from nothing: read-only under the closed rule, `active` under the open one.
 
+## How the money moves
+
+One milestone, from deposit to payout:
+
+```text
+deposit ─┬─ deliver ─┬─ client approves the hash ─────────► vendor paid
+         │           ├─ review window ends, no dispute ────► vendor paid (anyone can trigger it)
+         │           └─ client disputes ─┬─ approve / settle ─► vendor paid, or split as both sign
+         │                               ├─ mediator rules ─────► split as the mediator decides
+         │                               └─ 30 days (60 with a mediator), nothing ─► half each, module read-only
+         └─ nothing delivered by the deadline ─ refund ────► client gets it back
+```
+
+The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery. Sending a new delivery doesn't erase a dispute: the client approves the fix by its hash.
+
 ## HTTP 402 Payment Required
 
-HTTP has had a status code for "Payment Required" since 1997, reserved and almost never used. In software the vendor hosts, paid-to-run gives it a meaning backed by a signed agreement: put one middleware in front of a module's routes, and a write to a module whose milestone is unpaid past its grace period gets `402` with the agreement to pay. Reads always pass, so viewing and exporting never depend on payment.
+This is `access(module)` again, placed at the door of an API. HTTP has had a status code for "Payment Required" since 1997, reserved and almost never used. In software the vendor hosts, paid-to-run gives it a meaning backed by a signed agreement: put one middleware in front of a module's routes, and a write to a module whose milestone is unpaid past its grace period gets `402` with the agreement to pay. Reads always pass, so viewing and exporting never depend on payment.
 
 ```ts
 import { requireModule, guardFetch } from "paid-to-run-sdk/http";
@@ -280,6 +239,46 @@ node dist/cli.js statement CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VH
 
 Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code (no receipt or notice is printed then), 3 the chain wasn't reached, 1 not an agreement or an invalid ID. Wrong usage exits 2. In the real case, the notice that took us a month to put together is one command. A statement is a reading of the on-chain record, not a legal document by itself; the [clause template](docs/clause-template.md) is what ties that record to the services contract.
 
+## How it makes money
+
+The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
+
+Planned launch price, not on sale yet and still being validated with software houses: **R$ 390 per agreement, or R$ 990 a month for up to 10 active agreements.** On a R$ 30 thousand project that is 1.3%, and it stays R$ 390 on a R$ 300 thousand one. For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
+
+## Why Stellar
+
+- **USDC is issued on Stellar.** Circle issues USDC directly on Stellar (no bridge), and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire. The congress case [runs on Circle's testnet USDC](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M) with the same contract code.
+- **Only Stellar Asset Contracts are accepted.** The constructor checks that the token's code is a Stellar Asset Contract, so no party, not even the vendor, controls how the payment token behaves. Tokens that take a fee on transfer are refused at deposit, and a payout blocked by the issuer waits in the contract for `withdraw` instead of blocking the other side.
+- **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. On testnet the public RPC is free; on mainnet the vendor uses an RPC provider. Only state changes (deposit, deliver, approve, dispute) are transactions.
+- **Contracts can ask, not only servers.** `access(module)` is an ordinary contract function, so another Soroban contract calls it inside its own transaction and acts on the answer in the same step, with no oracle and no server to trust ([an example on testnet](#on-chain-too-a-contract-that-follows-the-payment)).
+- **Terms fixed at creation.** A Soroban constructor stores the terms when the contract is created, and the contract has no function that replaces its own code.
+- **It lives as long as the deal.** When less than 30 days of life are left, every state change, or a `bump` that anyone can call, extends the agreement to about 180 days.
+
+## Not a marketplace: the infrastructure of the contract you already close
+
+paid-to-run doesn't find clients or freelancers. It's for a software house and a business that already agreed on a project, usually off any platform, and want that agreement to enforce itself: money waits in a contract, a neutral mediator they pick settles disputes, and the delivered software follows the payment.
+
+**Direct competitors: on-chain milestone escrows.** Holding money and naming an arbiter is common ground; none of them tells the delivered software what was paid.
+
+| | Who decides a dispute | Tells the software what was paid |
+|---|---|---|
+| [Trustless Work](https://docs.trustlesswork.com/trustless-work/technology-overview/roles-in-trustless-work) | a dispute resolver address set per escrow | no |
+| [Otorga](https://github.com/RaYYeR220/otorga) (built on Trustless Work) | one named arbiter; its README says there is no fallback if the arbiter disappears | no |
+| [Pacta](https://github.com/ralphcoins/pacta) | a jury of staked jurors, by majority | no |
+| [LinkBayar](https://github.com/lembang78/linkbayar) | an arbiter | once: a paid link unlocks content |
+| [SealedMilestone](https://github.com/pikyoe/sealed-milestone) | an arbiter; silence pays, a deadline refunds, half each if the arbiter doesn't decide in 14 days | no |
+| **paid-to-run** | an optional mediator both sides named, or a split both sign; if nobody acts, half each after 30 days (60 with a mediator) | **yes, continuously**: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
+
+**What a software house and its client use today instead.**
+
+| Today | What goes wrong | What paid-to-run changes |
+|---|---|---|
+| A contract with a down payment, then collections and court | Small debts cost more to collect than they're worth; the client has no guarantee the work comes | The money is committed before work starts; an unpaid module restricts itself; nobody goes to court over a small milestone |
+| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No percentage of the project and no platform in the middle; disputes go to a mediator the two choose |
+| The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
+
+Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
+
 ## What it does not protect
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
@@ -307,6 +306,20 @@ Not legal advice. The design follows a preliminary review. A clause template for
 - Paying an overdue milestone restores access, and a module paid in full becomes perpetual. A milestone split in half after an unresolved dispute can't be paid any more, so, for work delivered on time, its module stays read-only.
 - A mediator, when named, is identified in the master agreement with their fee and the evidence they will look at; their on-chain ruling carries out that clause. "Mediator" is the contract's name for a neutral third party who decides; in Brazil that is not mediation under Law 13.140/2015 (mediators there don't decide), so the Portuguese clause calls it a *terceiro decisor*.
 - In a Brazilian domestic contract, the price is set in BRL and USDC is the means of payment.
+
+## The idea is from 1997. The care is new.
+
+In 1997 Nick Szabo, who coined the term "smart contract", described a car bought on credit: if the payments stop, control of the car goes back to the bank, and once the loan is paid the lien is removed for good. He also warned that "it would be rude to revoke operation of the car while it's doing 75 down the freeway" ([Smart Contracts: Formalizing and Securing Relationships on Public Networks](https://firstmonday.org/ojs/index.php/fm/article/download/548/469?inline=1), First Monday, 1997).
+
+The blunt versions of that idea exist, and show what goes wrong:
+
+- About two million US cars had starter-interrupt devices by 2014, in about a quarter of subprime auto loans. One driver said hers shut down on the freeway ([CNBC, 2014](https://www.cnbc.com/2014/09/25/miss-a-payment-good-luck-moving-that-car.html)).
+- In a CGAP survey, 63% wanted pay-as-you-go solar. Once the remote lockout was explained, 40% did ([CGAP, 2018](https://cgap.org/node/3144)).
+- A switch one side hides in the code ends in court: in 2025 a US developer was sentenced to four years in prison for code that locked his employer's users out ([US Department of Justice](https://www.justice.gov/opa/pr/chinese-national-who-deployed-kill-switch-code-employers-network-sentenced-four-years-prison)).
+
+paid-to-run is the careful version. Both sides sign the rule in the open, before any work starts. Nothing stops "at 75": an unpaid module gets a grace period, then turns read-only, and reading and exporting data always work. Only the overdue module is affected. A module paid in full is the client's for good, which is Szabo's lien removed, provably.
+
+It also works both ways. The economist Oliver Williamson showed that deals hold when each side gives the other a hostage ("Credible Commitments: Using Hostages to Support Exchange", American Economic Review, 1983). Here the client's hostage is the deposit, held by the contract. The vendor's hostage is its leverage: work delivered late restricts nothing, and a client who contests a delivery isn't locked out while it's decided.
 
 ## License
 

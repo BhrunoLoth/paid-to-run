@@ -5,6 +5,10 @@ on:
 jobs:
   contract:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for the build attestation below
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -28,6 +32,14 @@ jobs:
           deployed=$(jq -r .wasm_sha256 deployments/testnet.json)
           echo "built $built, deployed $deployed"
           test "$built" = "$deployed"
+      # A signed statement, kept by GitHub, that this workflow at this commit built
+      # the WASM with this sha256: the hash both testnet agreements run. Anyone can
+      # check it: gh attestation verify agreement.wasm --repo <owner>/paid-to-run
+      # Only on main of the public repository (attestations need a public repo).
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        with:
+          subject-path: target/wasm32v1-none/release/agreement.wasm
       - uses: actions/upload-artifact@v4
         with:
           name: agreement-wasm
