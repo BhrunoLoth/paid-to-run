@@ -1395,7 +1395,7 @@ fn a_mediator_who_never_rules_cannot_freeze_the_deposit() {
 
 // =====================================================================
 // Review 5 (AI-assisted, 21/12/2026): adversarial review of the mediator.
-// `r3_ok_*`: attacks that don't work. `r3_achado_*`: findings accepted as
+// `r3_ok_*`: attacks that don't work. `r3_finding_*`: findings accepted as
 // designed (see AUDIT.md, Review 5); they assert the alternative property
 // and are ignored so the suite records them without failing.
 // =====================================================================
@@ -1404,14 +1404,14 @@ use soroban_sdk::testutils::storage::Persistent as _;
 
 const LEDGERS_PER_DAY: u32 = 17_280;
 
-/// Informativo 1: `bump` mantém a instância viva por 180 dias, mas o
-/// dinheiro em custódia mora na entrada `Balance(acordo)` do SAC, que vive
-/// 30 dias depois do último toque (env-host 30.0.1, storage_types.rs).
-/// Numa disputa mediada de 60 dias sem movimento, essa entrada arquiva.
-/// Não trava fundos: desde o Protocolo 23 entradas persistentes arquivadas
-/// são restauradas automaticamente se a transação as lista (a simulação
-/// faz isso), pagando a taxa de restauração. Este teste mostra o host de
-/// teste restaurando: `release` passa e o TTL volta ao mínimo.
+/// Note 1: `bump` keeps the instance alive for 180 days, but the money in
+/// escrow lives in the SAC's `Balance(agreement)` entry, which lives 30
+/// days after its last touch (env-host 30.0.1, storage_types.rs). In a
+/// 60-day mediated dispute with no movement, that entry is archived.
+/// No funds are locked: since Protocol 23 archived persistent entries are
+/// restored automatically when the transaction lists them (simulation
+/// does), paying the restore fee. This test shows the test host restoring:
+/// `release` goes through and the TTL is back at the minimum.
 #[test]
 fn r3_info_escrow_balance_outlives_bump_only_via_auto_restore() {
     let (s, _) = setup_mediated();
@@ -1452,8 +1452,8 @@ fn r3_info_escrow_balance_outlives_bump_only_via_auto_restore() {
     assert_eq!(s.token.balance(&s.vendor), 150);
 }
 
-/// Mesma linha do tempo, mas o `bump` também lê o próprio saldo no SAC
-/// (a correção proposta: `token.balance(&me)` estende a entrada por 30 dias).
+/// Same timeline, but `bump` also reads its own balance in the SAC (the
+/// proposed fix: `token.balance(&me)` extends the entry by 30 days).
 #[test]
 fn r3_ok_reading_the_own_balance_keeps_the_escrow_alive() {
     let (s, _) = setup_mediated();
@@ -1474,13 +1474,13 @@ fn r3_ok_reading_the_own_balance_keeps_the_escrow_alive() {
     assert_eq!(s.token.balance(&s.vendor), 150);
 }
 
-/// Achado 2 (desenho): sem a assinatura do fornecedor, cliente + mediador
-/// conluiados devolvem 100% (ou deixam 1 unidade) e o módulo fica `Active`
-/// para sempre, `until` 0: na prática igual a `Perpetual` para `canWrite`.
-/// Sem mediador, o pior caso do fornecedor é metade + `ReadOnly`.
+/// Finding 2 (by design): without the vendor's signature, a colluding
+/// client and mediator return 100% (or leave 1 unit) and the module stays
+/// `Active` forever, `until` 0: for `canWrite`, the same as `Perpetual`.
+/// Without a mediator, the vendor's worst case is half + `ReadOnly`.
 #[test]
 #[ignore = "Review 5: accepted as designed, see AUDIT.md"]
-fn r3_achado_a_ruling_the_vendor_never_signed_lifts_the_restriction() {
+fn r3_finding_a_ruling_the_vendor_never_signed_lifts_the_restriction() {
     let (s, _) = setup_mediated();
     disputed(&s); // on-time delivery, 300 deposited
     s.agreement.mediate(&0, &1); // 1 unit to the vendor, 299 back
@@ -1497,12 +1497,12 @@ fn r3_achado_a_ruling_the_vendor_never_signed_lifts_the_restriction() {
     );
 }
 
-/// Achado 3: o construtor aceita como mediador um endereço que nunca
-/// assina (o próprio token, ou o próprio acordo). Toda disputa então só
-/// termina pelo meio a meio, e depois de 60 dias em vez de 30.
+/// Finding 3: the constructor accepts as mediator an address that can
+/// never sign (the token itself, or the agreement itself). Every dispute
+/// then only ends in the half-and-half split, after 60 days instead of 30.
 #[test]
 #[ignore = "Review 5: accepted as designed, see AUDIT.md"]
-fn r3_achado_a_mediator_that_can_never_sign_is_rejected() {
+fn r3_finding_a_mediator_that_can_never_sign_is_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(DAY);
@@ -1546,12 +1546,12 @@ fn r3_achado_a_mediator_that_can_never_sign_is_rejected() {
     );
 }
 
-/// Achado 4 (desenho): depois do meio a meio forçado o módulo fica
-/// `ReadOnly` para sempre e não há caminho on-chain de volta, nem com as
-/// duas assinaturas: o cliente não consegue pagar a outra metade.
+/// Finding 4 (by design): after the forced half-and-half split the module
+/// is `ReadOnly` forever and there is no on-chain way back, not even with
+/// both signatures: the client cannot pay the other half.
 #[test]
 #[ignore = "Review 5: accepted as designed, see AUDIT.md"]
-fn r3_achado_a_forced_split_has_no_way_back_even_if_both_agree() {
+fn r3_finding_a_forced_split_has_no_way_back_even_if_both_agree() {
     let s = setup();
     disputed(&s);
     s.at(DAY + 30 * DAY);
@@ -1571,13 +1571,13 @@ fn r3_achado_a_forced_split_has_no_way_back_even_if_both_agree() {
     );
 }
 
-/// Achado 5: um conserto enviado depois da janela de revisão (com o
-/// pagamento já liberável e ninguém tendo chamado `release`) reabre a
-/// contestação: o dinheiro que já era do fornecedor volta a ficar preso
-/// até 60 dias e pode ir ao mediador.
+/// Finding 5: a fix sent after the review window (with the payment
+/// already releasable and nobody having called `release`) reopens the
+/// dispute: money that was already the vendor's is held again for up to
+/// 60 days and can go to the mediator.
 #[test]
 #[ignore = "Review 5: accepted as designed, see AUDIT.md"]
-fn r3_achado_a_courtesy_fix_reopens_a_payment_already_due() {
+fn r3_finding_a_courtesy_fix_reopens_a_payment_already_due() {
     let (s, _) = setup_mediated();
     s.agreement.deposit(&s.client, &0);
     s.agreement.deliver(&0, &s.hash(1));
@@ -1587,7 +1587,7 @@ fn r3_achado_a_courtesy_fix_reopens_a_payment_already_due() {
     assert!(!reopened, "a payment already due was put back in dispute");
 }
 
-// ---------- evidência negativa ----------
+// ---------- attacks that don't work ----------
 
 #[test]
 fn r3_ok_the_mediator_cannot_touch_anything_the_client_did_not_dispute() {
@@ -1683,8 +1683,8 @@ fn r3_ok_late_work_the_client_refunds_before_the_mediator_rules() {
     assert_eq!(s.state(inv()), Access::Active);
 }
 
-/// 32 etapas, todas no mesmo módulo, símbolos de 32 caracteres, todas
-/// entregues e contestadas: mede `access` e o tamanho do estado.
+/// 32 milestones, all on one module, 32-character symbols, all delivered
+/// and disputed: measures `access` and the size of the state.
 #[test]
 fn r3_ok_access_with_the_maximum_number_of_milestones() {
     let env = Env::default();
@@ -1742,11 +1742,11 @@ fn r3_ok_access_with_the_maximum_number_of_milestones() {
     assert!(cpu < 10_000_000 && cpu_w < 20_000_000 && size < 32_000);
 }
 
-/// Propriedade sob sequências pseudoaleatórias de todas as funções,
-/// com mediador e contas congeladas: o contrato sempre guarda exatamente
-/// o que deve, ninguém recebe mais que o depositado, nenhuma etapa paga
-/// duas vezes, o mediador só decide etapa contestada e `Perpetual` só
-/// com pagamento integral.
+/// Property under pseudo-random sequences of every function, with a
+/// mediator and frozen accounts: the contract always holds exactly what
+/// it owes, nobody receives more than was deposited, no milestone pays
+/// twice, the mediator only rules on a disputed milestone and `Perpetual`
+/// only comes with payment in full.
 #[test]
 fn r3_ok_random_sequences_never_break_the_money_rules() {
     for seed in 1..=150u64 {

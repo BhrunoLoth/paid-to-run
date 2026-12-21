@@ -66,10 +66,10 @@ Two independent AI-assisted reviews of the contract (one focused on the mediator
 
 | Severity | Finding | Why it stays | Test |
 |---|---|---|---|
-| Medium | A mediator who sides with the client can rule almost nothing to the vendor; the module is then free | The mediator is trusted by both and restated by the client on `accept`; documented under "What it does not protect" | `r3_achado_a_ruling_the_vendor_never_signed_lifts_the_restriction` |
-| Low | The constructor accepts the token or the agreement itself as mediator; neither can sign, so disputes wait 60 days and split | One-line fix, held until a redeploy is needed for another reason | `r3_achado_a_mediator_that_can_never_sign_is_rejected` |
-| Low | After a forced split, the module stays read-only even if both sides later agree | Half paid is not paid; the parties settle the rest outside the contract | `r3_achado_a_forced_split_has_no_way_back_even_if_both_agree` |
-| Low | A fix delivered after the review window reopens a payment already due | Changing it breaks the client-requested fix flow; the review window is the client's | `r3_achado_a_courtesy_fix_reopens_a_payment_already_due` |
+| Medium | A mediator who sides with the client can rule almost nothing to the vendor; the module is then free | The mediator is trusted by both and restated by the client on `accept`; documented under "What it does not protect" | `r3_finding_a_ruling_the_vendor_never_signed_lifts_the_restriction` |
+| Low | The constructor accepts the token or the agreement itself as mediator; neither can sign, so disputes wait 60 days and split | One-line fix, held until a redeploy is needed for another reason | `r3_finding_a_mediator_that_can_never_sign_is_rejected` |
+| Low | After a forced split, the module stays read-only even if both sides later agree | Half paid is not paid; the parties settle the rest outside the contract | `r3_finding_a_forced_split_has_no_way_back_even_if_both_agree` |
+| Low | A fix delivered after the review window reopens a payment already due | Changing it breaks the client-requested fix flow; the review window is the client's | `r3_finding_a_courtesy_fix_reopens_a_payment_already_due` |
 
 Attacks that don't work are kept as tests: `r3_ok_the_mediator_cannot_touch_anything_the_client_did_not_dispute`, `r3_ok_vendor_and_mediator_cannot_start_a_dispute`, `r3_ok_the_mediator_deadline_cannot_be_stretched_or_cut`, `r3_ok_late_work_the_client_refunds_before_the_mediator_rules`, `r3_ok_access_with_the_maximum_number_of_milestones`, `r3_ok_random_sequences_never_break_the_money_rules`. Informative: the deposit's balance entry in the token lives 30 days after its last touch and `bump` doesn't extend it; an archived entry is restored automatically when a transaction lists it (`r3_info_escrow_balance_outlives_bump_only_via_auto_restore`).
 
