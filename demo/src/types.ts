@@ -49,8 +49,8 @@ export interface Parties {
 }
 
 /**
- * Is the agreement the audited paid-to-run code? `genuine`: a fixed WASM hash
- * equal to the audited build. `other`: different code, or code another
+ * Is the agreement the published paid-to-run code? `genuine`: a fixed WASM hash
+ * equal to the published build. `other`: different code, or code another
  * contract can swap (CAP-85). `simulated`: the in-page mock has no code to
  * check. `unchecked`: the check couldn't reach the chain this time.
  */

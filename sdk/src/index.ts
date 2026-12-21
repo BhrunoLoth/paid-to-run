@@ -71,13 +71,13 @@ export interface MilestoneDetail extends MilestoneRecord {
 
 /**
  * The build this repository's source compiles to (stellar-cli 30.1.0, rustc
- * 1.100.1), the one AUDIT.md reviewed. See AGENTS.md to rebuild it.
+ * 1.100.1), the one the reviews in AUDIT.md cover (AI-assisted reviews, not a professional audit). See AGENTS.md to rebuild it.
  */
-export const AUDITED_WASM_SHA256 = "189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5";
+export const PUBLISHED_WASM_SHA256 = "189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5";
 
 /** What code a contract address runs, as its ledger entry says. */
 export type RawCode =
-  /** A fixed WASM hash. Only the contract itself could change it, and the audited source never does. */
+  /** A fixed WASM hash. Only the contract itself could change it, and the published source never does. */
   | { kind: "wasm"; hash: string }
   /** CAP-85: the code follows a tag another contract controls; whoever controls it can swap the code. */
   | { kind: "external"; owner: string; tag: string; hash: string | null }
@@ -103,6 +103,8 @@ export interface Inspection {
   token: string;
   /** The token's symbol (e.g. USDC), null if it couldn't be read. */
   symbol: string | null;
+  /** The token's full name, `CODE:ISSUER` for a Stellar asset: two assets may share a symbol, never a name. */
+  tokenName?: string | null;
   mediator: string | null;
   accepted: boolean;
   total: bigint;
@@ -257,10 +259,10 @@ export class PaidToRun {
   }
 
   /**
-   * Does this address run the audited agreement code, from a fixed hash?
+   * Does this address run the published agreement code, from a fixed hash?
    * Always asks the chain; a network failure throws instead of guessing.
    */
-  async checkCode(expected: string = AUDITED_WASM_SHA256): Promise<CodeCheck> {
+  async checkCode(expected: string = PUBLISHED_WASM_SHA256): Promise<CodeCheck> {
     const want = expected.trim().toLowerCase();
     const code = await this.codeReader();
     if (code.kind === "asset") {
@@ -271,22 +273,22 @@ export class PaidToRun {
         code,
         expected: want,
         genuine: false,
-        detail: `This contract's code follows the tag "${code.tag}" of ${code.owner}, so whoever controls that contract can swap the code at any time${code.hash === want ? ", even though it runs the audited build today" : ""}.`,
+        detail: `This contract's code follows the tag "${code.tag}" of ${code.owner}, so whoever controls that contract can swap the code at any time${code.hash === want ? ", even though it runs the published build today" : ""}.`,
       };
     }
     if (code.hash !== want) {
-      return { code, expected: want, genuine: false, detail: `This contract runs build ${code.hash.slice(0, 8)}…, not the audited build ${want.slice(0, 8)}…. Don't sign it until you know what that code does.` };
+      return { code, expected: want, genuine: false, detail: `This contract runs build ${code.hash.slice(0, 8)}…, not the published build ${want.slice(0, 8)}…. Don't sign it until you know what that code does.` };
     }
     return {
       code,
       expected: want,
       genuine: true,
-      detail: `Runs the audited build ${want.slice(0, 8)}…, which anyone can rebuild byte for byte from the public source. That source has no upgrade function, so no one, the vendor included, can change these rules after deployment.`,
+      detail: `Runs build ${want.slice(0, 8)}…, the one the public paid-to-run source rebuilds to byte for byte. That code has no upgrade function, so no one, the vendor included, can change it after deployment; the only term the vendor can change alone is to give the client more time to pay (extend).`,
     };
   }
 
   /** The agreement's code check, parties and terms, read from the chain. */
-  async inspect(expected: string = AUDITED_WASM_SHA256): Promise<Inspection> {
+  async inspect(expected: string = PUBLISHED_WASM_SHA256): Promise<Inspection> {
     const id = this.contractId;
     const [code, parties, mediator, accepted, raw] = await Promise.all([
       this.checkCode(expected),
@@ -298,7 +300,9 @@ export class PaidToRun {
     const p = parties as { vendor?: unknown; client?: unknown; token?: unknown };
     if (!p?.vendor || !p.client || !p.token) throw new AgreementError(`${id} doesn't answer like a paid-to-run agreement`);
     const token = String(p.token);
-    const symbol = await this.view(token, "symbol", []).then((s) => String(s), () => null);
+    const [symbol, tokenName] = await Promise.all(
+      ["symbol", "name"].map((fn) => Promise.resolve().then(() => this.view(token, fn, [])).then((s) => String(s), () => null)),
+    );
     const milestones = parseMilestones(raw);
     return {
       contractId: id,
@@ -308,6 +312,7 @@ export class PaidToRun {
       client: String(p.client),
       token,
       symbol,
+      tokenName,
       mediator: mediator == null ? null : String(mediator),
       accepted: Boolean(accepted),
       total: milestones.reduce((a, m) => a + m.amount, 0n),
@@ -327,7 +332,7 @@ export class PaidToRun {
   private async read(module: string): Promise<AccessInfo> {
     const now = this.now();
     const hit = this.cache.get(module);
-    if (hit && now - hit.at < this.cacheTtlMs) {
+    if (hit && now >= hit.at && now - hit.at < this.cacheTtlMs) {
       return { module, state: hit.state, until: hit.until, source: "cache", checkedAt: hit.at };
     }
     try {
@@ -344,6 +349,9 @@ export class PaidToRun {
       const stale = now - hit.at > this.offlineMaxAgeMs;
       let state = hit.state;
       if (stale && state !== "perpetual") state = worst(state, closed ? "readonly" : "grace");
+      // The chain said when the state changes next; that deadline passes offline too.
+      // Open rule: a due date passing only warns (grace). Closed rule: grace ends in read-only.
+      if (hit.until !== null && now > hit.until && state !== "perpetual") state = worst(state, state === "active" ? "grace" : closed ? "readonly" : state);
       return { module, state, until: hit.until, source: "offline", checkedAt: hit.at };
     }
   }
@@ -358,7 +366,8 @@ export class PaidToRun {
     if (!/^[0-9a-f]{64}$/.test(build)) throw new Error("a build hash is 64 hex characters (sha256)");
     const mine = (await this.milestonesReader()).filter((m) => m.module === module);
     if (!mine.length) throw new AgreementError(`ModuleNotFound (#4): the agreement has no module "${module}"`, 4);
-    const m = mine.find((x) => x.deliverable === build);
+    const same = mine.filter((x) => x.deliverable === build);
+    const m = same.find((x) => x.released && x.paid === x.amount) ?? same[0];
     if (!m) {
       return { module, build, status: "unknown", index: null, detail: `No milestone of "${module}" records this build as its delivery: it was never delivered under this agreement, or a later delivery replaced it.` };
     }

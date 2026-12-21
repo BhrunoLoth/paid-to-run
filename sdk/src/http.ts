@@ -19,13 +19,19 @@ export interface GuardOptions {
   readMethods?: string[];
   /** A page where the agreement can be seen and paid. Default: the contract on stellar.expert. */
   agreementUrl?: string;
+  /**
+   * Let writes through while the chain has never answered this process (the
+   * SDK's "open" offline rule). Default false: hosted software fails closed.
+   */
+  allowUnverifiedWrites?: boolean;
 }
 
 /** The 402 body, as an RFC 9457 problem document. */
 export interface PaymentRequired {
   type: string;
-  title: "Payment Required";
-  status: 402;
+  title: "Payment Required" | "Service Unavailable";
+  /** 503 when the chain never answered this process: nothing says the module is unpaid, nothing says it is paid. */
+  status: 402 | 503;
   detail: string;
   module: string;
   state: AccessInfo["state"];
@@ -54,24 +60,37 @@ function urlOf(ptr: PaidToRun, opts: GuardOptions): string {
 
 /** Whether a request with this method may go through to the module. Framework-free. */
 export async function decide(ptr: PaidToRun, module: string, method: string, opts: GuardOptions = {}): Promise<Decision> {
-  const access = await ptr.access(module);
-  const headers: Record<string, string> = { "Paid-To-Run-Access": access.state };
-  if (access.until) headers["Paid-To-Run-Until"] = new Date(access.until).toISOString();
   const reads = (opts.readMethods ?? READS).map((m) => m.toUpperCase());
-  if (reads.includes(method.toUpperCase()) || access.state !== "readonly") return { allow: true, access, headers };
+  const isRead = reads.includes(method.toUpperCase());
+  let access: AccessInfo;
+  try {
+    access = await ptr.access(module);
+  } catch (err) {
+    // Reads never depend on the agreement, not even on a misconfigured one.
+    if (!isRead) throw err;
+    return { allow: true, access: { module, state: "active", until: null, source: "offline", checkedAt: null }, headers: { "Paid-To-Run-Error": String((err as Error)?.message ?? err).split("\n")[0] } };
+  }
+  const headers: Record<string, string> = { "Paid-To-Run-Access": access.state };
+  // A due date pushed "forever" (extend to u64::MAX) doesn't fit a Date.
+  if (access.until && Number.isFinite(new Date(access.until).getTime())) headers["Paid-To-Run-Until"] = new Date(access.until).toISOString();
+  const unverified = access.source === "offline" && access.checkedAt === null && !opts.allowUnverifiedWrites;
+  if (isRead || (access.state !== "readonly" && !unverified)) return { allow: true, access, headers };
   const agreementUrl = urlOf(ptr, opts);
+  const status = access.state === "readonly" && access.source !== "offline" ? 402 : unverified ? 503 : 402;
   return {
     allow: false,
     access,
     headers: { ...headers, "Content-Type": "application/problem+json" },
     problem: {
       type: PROBLEM_TYPE,
-      title: "Payment Required",
-      status: 402,
+      title: status === 402 ? "Payment Required" : "Service Unavailable",
+      status,
       detail:
-        access.source === "offline"
-          ? `Module "${module}" is read-only: the agreement couldn't be read and this server's offline rule is closed. Reading and export still work.`
-          : `Module "${module}" is read-only: its milestone in the agreement is unpaid past the grace period. Reading and export still work; writing comes back as soon as it is paid.`,
+        status === 503
+          ? `Writes to module "${module}" wait: this server hasn't reached the agreement yet, so nothing says whether it is paid. Reading and export still work.`
+          : access.source === "offline"
+            ? `Module "${module}" is read-only: the agreement couldn't be read and this server's offline rule is closed. Reading and export still work.`
+            : `Module "${module}" is read-only under the agreement: a milestone is unpaid past its grace period, or was split after a dispute nobody settled. Reading and export still work; the agreement page says what restores writing.`,
       module,
       state: access.state,
       agreement: ptr.contractId,
@@ -100,7 +119,7 @@ export function requireModule(ptr: PaidToRun, module: string, opts: GuardOptions
       (d) => {
         for (const [k, v] of Object.entries(d.headers)) res.setHeader(k, v);
         if (d.allow) return next();
-        res.statusCode = 402;
+        res.statusCode = d.problem!.status;
         res.end(JSON.stringify(d.problem));
       },
       // A wrong module or contract is a configuration error: let the app's error handler see it.
@@ -116,6 +135,6 @@ export function requireModule(ptr: PaidToRun, module: string, opts: GuardOptions
 export function guardFetch(ptr: PaidToRun, module: string, opts: GuardOptions = {}) {
   return async (request: Request): Promise<Response | null> => {
     const d = await decide(ptr, module, request.method, opts);
-    return d.allow ? null : new Response(JSON.stringify(d.problem), { status: 402, headers: d.headers });
+    return d.allow ? null : new Response(JSON.stringify(d.problem), { status: d.problem!.status, headers: d.headers });
   };
 }

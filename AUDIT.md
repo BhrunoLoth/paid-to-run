@@ -1,6 +1,6 @@
 # Reviews and what changed
 
-The agreement contract went through four adversarial reviews during the hackathon. **They were AI-assisted reviews** (separate Claude agents asked to break the contract and prove each finding with a failing test), **not a professional security audit.** Each finding below links to the test that now covers it, in [`contracts/agreement/src/test.rs`](contracts/agreement/src/test.rs). Run `cargo test` to check them all.
+The agreement contract went through five adversarial reviews during the hackathon. **They were AI-assisted reviews** (separate Claude agents asked to break the contract and prove each finding with a failing test), **not a professional security audit.** Each finding below links to the test that now covers it, in [`contracts/agreement/src/test.rs`](contracts/agreement/src/test.rs). Run `cargo test` to check them all.
 
 No review found a way to steal funds, pay twice, or move money without the right signature.
 
@@ -48,7 +48,7 @@ No review found a way to steal funds, pay twice, or move money without the right
 
 ## Added after the reviews: optional mediator (commit a3992e8)
 
-Asked for in a client-side interview: a blind half-and-half split felt unfair, and a business wants someone who looks at what was asked and what was delivered. **Not yet through an adversarial review**; covered by these tests:
+Asked for in a client-side interview: a blind half-and-half split felt unfair, and a business wants someone who looks at what was asked and what was delivered. Reviewed in Review 5 below; covered by these tests:
 
 | Rule | Test |
 |---|---|
@@ -57,6 +57,33 @@ Asked for in a client-side interview: a blind half-and-half split felt unfair, a
 | A ruling splits any way and lifts the restriction; `Perpetual` only with the full amount | `the_mediator_rules_any_split_and_the_restriction_lifts`, `a_ruling_in_full_for_the_vendor_is_perpetual_and_zero_is_not` |
 | Only open disputes, only the mediator's signature, none without a mediator | `the_mediator_only_rules_on_open_disputes`, `only_the_mediator_signs_a_ruling`, `without_a_mediator_nobody_can_rule` |
 | A mediator who never rules can't freeze the deposit: half each after 60 days, module read-only | `a_mediator_who_never_rules_cannot_freeze_the_deposit` |
+
+## Review 5 (commit 5f96c96): the mediator and the SDK
+
+Two independent AI-assisted reviews of the contract (one focused on the mediator) and two of the TypeScript SDK, on 21/12/2026. **Still not a professional audit.** No one found a way to steal funds, pay twice, move money without the right signature, rule on a milestone nobody disputed, stretch or cut the dispute deadlines, or reach `Perpetual` without full payment. A randomized test runs 150 sequences of 60 operations with a mediator and frozen accounts: the contract's balance always matches what it owes. The contract did not change, so the deployed hash `189efe73…` stands.
+
+**Contract, accepted as designed** (each recorded by an ignored test that asserts the alternative, in `test.rs`):
+
+| Severity | Finding | Why it stays | Test |
+|---|---|---|---|
+| Medium | A mediator who sides with the client can rule almost nothing to the vendor; the module is then free | The mediator is trusted by both and restated by the client on `accept`; documented under "What it does not protect" | `r3_achado_a_ruling_the_vendor_never_signed_lifts_the_restriction` |
+| Low | The constructor accepts the token or the agreement itself as mediator; neither can sign, so disputes wait 60 days and split | One-line fix, held until a redeploy is needed for another reason | `r3_achado_a_mediator_that_can_never_sign_is_rejected` |
+| Low | After a forced split, the module stays read-only even if both sides later agree | Half paid is not paid; the parties settle the rest outside the contract | `r3_achado_a_forced_split_has_no_way_back_even_if_both_agree` |
+| Low | A fix delivered after the review window reopens a payment already due | Changing it breaks the client-requested fix flow; the review window is the client's | `r3_achado_a_courtesy_fix_reopens_a_payment_already_due` |
+
+Attacks that don't work are kept as tests: `r3_ok_the_mediator_cannot_touch_anything_the_client_did_not_dispute`, `r3_ok_vendor_and_mediator_cannot_start_a_dispute`, `r3_ok_the_mediator_deadline_cannot_be_stretched_or_cut`, `r3_ok_late_work_the_client_refunds_before_the_mediator_rules`, `r3_ok_access_with_the_maximum_number_of_milestones`, `r3_ok_random_sequences_never_break_the_money_rules`. Informative: the deposit's balance entry in the token lives 30 days after its last touch and `bump` doesn't extend it; an archived entry is restored automatically when a transaction lists it (`r3_info_escrow_balance_outlives_bump_only_via_auto_restore`).
+
+**SDK, fixed** (tests in `sdk/test/review5.test.ts`):
+
+| Severity | Finding | Fix |
+|---|---|---|
+| High | `statement` printed a receipt or a payment notice for a contract that doesn't run the published code | No heading for such a contract; the CLI exits 6 |
+| Medium | The HTTP 402 guard let writes through when the chain had never answered (cold start, wrong RPC) under the default open rule | Writes get 503 until the chain answers once, unless `allowUnverifiedWrites` |
+| Medium | A read got a 500 when the agreement couldn't be read | Reads never depend on the agreement |
+| Medium | The statement said a forced split keeps the module read-only, also for late work or before the due date | It follows `access`: late work restricts nothing; on-time work from due + grace |
+| Medium | Offline, a cached answer ignored the deadline the chain had given | Past `until`, active turns grace (open rule) and grace turns read-only (closed rule) |
+| Low | `verifyBuild` answered for the first milestone with the hash, missing a later one paid in full; a clock set back kept the cache alive; the token was shown by symbol only; the statement didn't warn that paying after the review window leaves no review | Fixed |
+| Wording | "Audited build" in the demo, the CLI and the README, while these are AI-assisted reviews | Now "published build": public and reproducible, not professionally audited |
 
 ## Accepted as designed
 

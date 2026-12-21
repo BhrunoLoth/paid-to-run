@@ -415,20 +415,20 @@ function genericModule(v: ViewState, module: string, a: AccessInfo | undefined):
   </section>`;
 }
 
-/** Before signing: is this the audited contract? Read from the chain on testnet; labelled as simulated in the mock. */
+/** Before signing: is this the genuine contract? Read from the chain on testnet; labelled as simulated in the mock. */
 function seal(code: CodeSeal): string {
   const h = code.hash ? `<code title="${code.hash}">${code.hash.slice(0, 8)}…</code>` : "";
   const head =
     code.state === "genuine"
       ? `${icon.shield}<b>Genuine paid-to-run contract</b>`
       : code.state === "simulated"
-        ? `${icon.shield}<b>Audited contract check</b><span class="seal-tag">simulated</span>`
+        ? `${icon.shield}<b>Genuine contract check</b><span class="seal-tag">simulated</span>`
         : code.state === "other"
-          ? `${icon.warn}<b>Not the audited paid-to-run code</b>`
+          ? `${icon.warn}<b>Not the published paid-to-run code</b>`
           : `${icon.warn}<b>Code not checked yet</b>`;
   const body =
     code.state === "genuine"
-      ? `Runs the audited build ${h}, rebuilt byte for byte from the public source. No upgrade function: nobody, not even the vendor, can change these rules.`
+      ? `Runs build ${h}, the one the public source rebuilds to byte for byte. It has no upgrade function: nobody, not even the vendor, can change the code. The vendor can only give you more time to pay.`
       : code.state === "other"
         ? `${esc(code.detail)} Don't accept until you know what this code does.`
         : esc(code.detail);

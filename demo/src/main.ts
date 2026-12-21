@@ -179,7 +179,10 @@ function renderGuide(): void {
     guideAt = step.id;
     // Accepting: show the whole card, seal first, rather than centering the button below it.
     const card = step.id === "accept" ? target?.closest<HTMLElement>(".accept") : null;
+    // Waiting for grace, read-only and the payment: show the module changing, not just the next button.
+    const mod = ["wait", "grace", "pay-inventory"].includes(step.id) ? document.querySelector<HTMLElement>("#mod-inventory") : null;
     if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
+    else if (mod) mod.scrollIntoView({ block: "start", behavior: "smooth" });
     else target?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 }

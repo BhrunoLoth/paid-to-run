@@ -1390,3 +1390,502 @@ fn a_mediator_who_never_rules_cannot_freeze_the_deposit() {
     assert_eq!(ms.paid, 150);
     assert_eq!(s.state(inv()), Access::ReadOnly);
 }
+
+// =====================================================================
+// Review 5 (AI-assisted, 21/12/2026): adversarial review of the mediator.
+// `r3_ok_*`: attacks that don't work. `r3_achado_*`: findings accepted as
+// designed (see AUDIT.md, Review 5); they assert the alternative property
+// and are ignored so the suite records them without failing.
+// =====================================================================
+
+use soroban_sdk::testutils::storage::Persistent as _;
+
+const LEDGERS_PER_DAY: u32 = 17_280;
+
+/// Informativo 1: `bump` mantém a instância viva por 180 dias, mas o
+/// dinheiro em custódia mora na entrada `Balance(acordo)` do SAC, que vive
+/// 30 dias depois do último toque (env-host 30.0.1, storage_types.rs).
+/// Numa disputa mediada de 60 dias sem movimento, essa entrada arquiva.
+/// Não trava fundos: desde o Protocolo 23 entradas persistentes arquivadas
+/// são restauradas automaticamente se a transação as lista (a simulação
+/// faz isso), pagando a taxa de restauração. Este teste mostra o host de
+/// teste restaurando: `release` passa e o TTL volta ao mínimo.
+#[test]
+fn r3_info_escrow_balance_outlives_bump_only_via_auto_restore() {
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    let other = Address::generate(&s.env);
+    let admin = StellarAssetClient::new(&s.env, &s.token.address);
+    let key = (Symbol::new(&s.env, "Balance"), s.agreement.address.clone());
+    let escrow_ttl = |s: &Setup| {
+        s.env.as_contract(&s.token.address, || {
+            s.env.storage().persistent().get_ttl(&key)
+        })
+    };
+    assert_eq!(escrow_ttl(&s), 30 * LEDGERS_PER_DAY);
+    let start = s.env.ledger().sequence();
+    for d in (5..=60u32).step_by(5) {
+        s.env
+            .ledger()
+            .set_sequence_number(start + d * LEDGERS_PER_DAY);
+        s.at(DAY + d as u64 * DAY);
+        s.agreement.bump();
+        admin.mint(&other, &1);
+    }
+    // 60 days of bump: the instance is live, the escrow entry is not.
+    assert!(
+        s.env.as_contract(&s.agreement.address, || s
+            .env
+            .storage()
+            .instance()
+            .get_ttl())
+            > 100 * LEDGERS_PER_DAY
+    );
+    assert!(
+        escrow_ttl(&s) < LEDGERS_PER_DAY,
+        "escrow ttl {}",
+        escrow_ttl(&s)
+    );
+    s.agreement.release(&0); // goes through only because the host restores it
+    assert_eq!(s.token.balance(&s.vendor), 150);
+}
+
+/// Mesma linha do tempo, mas o `bump` também lê o próprio saldo no SAC
+/// (a correção proposta: `token.balance(&me)` estende a entrada por 30 dias).
+#[test]
+fn r3_ok_reading_the_own_balance_keeps_the_escrow_alive() {
+    let (s, _) = setup_mediated();
+    disputed(&s);
+    let other = Address::generate(&s.env);
+    let admin = StellarAssetClient::new(&s.env, &s.token.address);
+    let start = s.env.ledger().sequence();
+    for d in (5..=60u32).step_by(5) {
+        s.env
+            .ledger()
+            .set_sequence_number(start + d * LEDGERS_PER_DAY);
+        s.at(DAY + d as u64 * DAY);
+        s.agreement.bump();
+        s.token.balance(&s.agreement.address); // what a fixed bump would do
+        admin.mint(&other, &1);
+    }
+    s.agreement.release(&0);
+    assert_eq!(s.token.balance(&s.vendor), 150);
+}
+
+/// Achado 2 (desenho): sem a assinatura do fornecedor, cliente + mediador
+/// conluiados devolvem 100% (ou deixam 1 unidade) e o módulo fica `Active`
+/// para sempre, `until` 0: na prática igual a `Perpetual` para `canWrite`.
+/// Sem mediador, o pior caso do fornecedor é metade + `ReadOnly`.
+#[test]
+#[ignore = "Review 5: accepted as designed, see AUDIT.md"]
+fn r3_achado_a_ruling_the_vendor_never_signed_lifts_the_restriction() {
+    let (s, _) = setup_mediated();
+    disputed(&s); // on-time delivery, 300 deposited
+    s.agreement.mediate(&0, &1); // 1 unit to the vendor, 299 back
+    s.at(400 * DAY);
+    let a = s.agreement.access(&inv());
+    // Same rule as the forced split ("half paid is not paid"): a partial
+    // payment the vendor never signed should keep the module restricted.
+    assert_eq!(
+        (a.state, a.until),
+        (Access::ReadOnly, 0),
+        "got {:?} until {}",
+        a.state,
+        a.until
+    );
+}
+
+/// Achado 3: o construtor aceita como mediador um endereço que nunca
+/// assina (o próprio token, ou o próprio acordo). Toda disputa então só
+/// termina pelo meio a meio, e depois de 60 dias em vez de 30.
+#[test]
+#[ignore = "Review 5: accepted as designed, see AUDIT.md"]
+fn r3_achado_a_mediator_that_can_never_sign_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let token = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    let as_token = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            Agreement,
+            (
+                vendor.clone(),
+                client.clone(),
+                token.clone(),
+                terms(&env),
+                Some(token.clone()),
+            ),
+        )
+    }))
+    .is_ok();
+    // The vendor can predict the agreement's own address before deploying.
+    let me = Address::generate(&env);
+    let as_self = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register_at(
+            &me,
+            Agreement,
+            (
+                vendor.clone(),
+                client.clone(),
+                token.clone(),
+                terms(&env),
+                Some(me.clone()),
+            ),
+        )
+    }))
+    .is_ok();
+    assert!(
+        !as_token && !as_self,
+        "accepted: token as mediator={as_token}, agreement as mediator={as_self}"
+    );
+}
+
+/// Achado 4 (desenho): depois do meio a meio forçado o módulo fica
+/// `ReadOnly` para sempre e não há caminho on-chain de volta, nem com as
+/// duas assinaturas: o cliente não consegue pagar a outra metade.
+#[test]
+#[ignore = "Review 5: accepted as designed, see AUDIT.md"]
+fn r3_achado_a_forced_split_has_no_way_back_even_if_both_agree() {
+    let s = setup();
+    disputed(&s);
+    s.at(DAY + 30 * DAY);
+    s.agreement.release(&0);
+    s.at(16 * DAY + 40 * DAY);
+    assert_eq!(s.state(inv()), Access::ReadOnly);
+    // Both sides now want to fix it: every door is closed.
+    let tried = [
+        s.agreement.try_settle(&0, &300).is_ok(),
+        s.agreement.try_deposit(&s.client, &0).is_ok(),
+        s.agreement.try_extend(&0, &(400 * DAY)).is_ok(),
+        s.agreement.try_approve(&0, &s.hash(1)).is_ok(),
+    ];
+    assert!(
+        tried.iter().any(|ok| *ok) || s.state(inv()) != Access::ReadOnly,
+        "no on-chain way out of ReadOnly: {tried:?}"
+    );
+}
+
+/// Achado 5: um conserto enviado depois da janela de revisão (com o
+/// pagamento já liberável e ninguém tendo chamado `release`) reabre a
+/// contestação: o dinheiro que já era do fornecedor volta a ficar preso
+/// até 60 dias e pode ir ao mediador.
+#[test]
+#[ignore = "Review 5: accepted as designed, see AUDIT.md"]
+fn r3_achado_a_courtesy_fix_reopens_a_payment_already_due() {
+    let (s, _) = setup_mediated();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    s.at(DAY + 3 * DAY + 1); // review over: release is possible
+    s.agreement.deliver(&0, &s.hash(2)); // the vendor sends a small fix first
+    let reopened = s.agreement.try_dispute(&0).is_ok();
+    assert!(!reopened, "a payment already due was put back in dispute");
+}
+
+// ---------- evidência negativa ----------
+
+#[test]
+fn r3_ok_the_mediator_cannot_touch_anything_the_client_did_not_dispute() {
+    let (s, _) = setup_mediated();
+    // not deposited, not delivered, deposited only, delivered + silent,
+    // released, refunded: never a ruling.
+    assert_eq!(s.agreement.try_mediate(&0, &0), Err(Ok(Error::NotDisputed)));
+    s.agreement.deposit(&s.client, &0);
+    assert_eq!(s.agreement.try_mediate(&0, &0), Err(Ok(Error::NotDisputed)));
+    s.agreement.deliver(&0, &s.hash(1));
+    assert_eq!(s.agreement.try_mediate(&0, &0), Err(Ok(Error::NotDisputed)));
+    s.at(DAY + 3 * DAY + 1);
+    assert_eq!(s.agreement.try_mediate(&0, &0), Err(Ok(Error::NotDisputed)));
+    s.agreement.release(&0);
+    assert_eq!(s.agreement.try_mediate(&0, &0), Err(Ok(Error::Closed)));
+    // milestone 1: refunded (nothing delivered by day 30)
+    s.agreement.deposit(&s.client, &1);
+    s.at(31 * DAY);
+    s.agreement.refund(&1);
+    assert_eq!(s.agreement.try_mediate(&1, &400), Err(Ok(Error::Closed)));
+    assert_eq!(s.token.balance(&s.vendor), 300);
+    assert_eq!(s.token.balance(&s.client), 700);
+}
+
+#[test]
+fn r3_ok_vendor_and_mediator_cannot_start_a_dispute() {
+    let (s, m) = setup_mediated();
+    s.agreement.deposit(&s.client, &0);
+    s.agreement.deliver(&0, &s.hash(1));
+    // Only the vendor and the mediator sign: dispute needs the client.
+    let id = s.agreement.address.clone();
+    let r = s
+        .agreement
+        .mock_auths(&[
+            soroban_sdk::testutils::MockAuth {
+                address: &s.vendor,
+                invoke: &soroban_sdk::testutils::MockAuthInvoke {
+                    contract: &id,
+                    fn_name: "dispute",
+                    args: (0u32,).into_val(&s.env),
+                    sub_invokes: &[],
+                },
+            },
+            soroban_sdk::testutils::MockAuth {
+                address: &m,
+                invoke: &soroban_sdk::testutils::MockAuthInvoke {
+                    contract: &id,
+                    fn_name: "dispute",
+                    args: (0u32,).into_val(&s.env),
+                    sub_invokes: &[],
+                },
+            },
+        ])
+        .try_dispute(&0);
+    assert!(r.is_err());
+}
+
+#[test]
+fn r3_ok_the_mediator_deadline_cannot_be_stretched_or_cut() {
+    let (s, _) = setup_mediated();
+    disputed(&s); // disputed at day 1
+                  // A redelivery, a second dispute or an approval attempt with the wrong
+                  // hash don't move the 60-day clock.
+    s.at(20 * DAY);
+    s.agreement.deliver(&0, &s.hash(2));
+    assert_eq!(s.agreement.try_dispute(&0), Err(Ok(Error::Disputed)));
+    assert_eq!(
+        s.agreement.try_approve(&0, &s.hash(1)),
+        Err(Ok(Error::WrongDeliverable))
+    );
+    s.at(DAY + 60 * DAY - 1);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Disputed)));
+    s.at(DAY + 60 * DAY);
+    // The mediator may still rule until someone triggers the split (race).
+    s.agreement.mediate(&0, &300);
+    assert_eq!(s.agreement.try_release(&0), Err(Ok(Error::Closed)));
+    assert_eq!(s.state(inv()), Access::Perpetual);
+}
+
+#[test]
+fn r3_ok_late_work_the_client_refunds_before_the_mediator_rules() {
+    // Documented: disputing late work keeps the refund open, so a ruling
+    // on late work only lands if the client doesn't refund first.
+    let (s, _) = setup_mediated();
+    s.agreement.deposit(&s.client, &0);
+    s.at(21 * DAY);
+    s.agreement.deliver(&0, &s.hash(1)); // late
+    s.agreement.dispute(&0);
+    s.at(50 * DAY);
+    s.agreement.refund(&0);
+    assert_eq!(s.agreement.try_mediate(&0, &300), Err(Ok(Error::Closed)));
+    assert_eq!(s.token.balance(&s.client), 1_000);
+    assert_eq!(s.state(inv()), Access::Active);
+}
+
+/// 32 etapas, todas no mesmo módulo, símbolos de 32 caracteres, todas
+/// entregues e contestadas: mede `access` e o tamanho do estado.
+#[test]
+fn r3_ok_access_with_the_maximum_number_of_milestones() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(DAY);
+    let vendor = Address::generate(&env);
+    let client = Address::generate(&env);
+    let mediator = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    StellarAssetClient::new(&env, &sac.address()).mint(&client, &i128::MAX);
+    let module = Symbol::new(&env, "abcdefghijklmnopqrstuvwxyz012345");
+    let mut t = Vec::new(&env);
+    let big = i128::MAX / 32;
+    for _ in 0..32 {
+        t.push_back(MilestoneTerms {
+            module: module.clone(),
+            amount: big,
+            due: u64::MAX,
+            grace: 365 * DAY,
+            deliver_by: u64::MAX,
+            review: 90 * DAY,
+        });
+    }
+    let id = env.register(
+        Agreement,
+        (
+            vendor,
+            client.clone(),
+            sac.address(),
+            t,
+            Some(mediator.clone()),
+        ),
+    );
+    let a = AgreementClient::new(&env, &id);
+    a.accept(&sac.address(), &(big * 32), &Some(mediator));
+    for i in 0..32u32 {
+        a.deposit(&client, &i);
+        a.deliver(&i, &BytesN::from_array(&env, &[i as u8; 32]));
+        a.dispute(&i);
+    }
+    env.cost_estimate().budget().reset_default();
+    assert_eq!(a.access(&module).state, Access::Active);
+    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
+    let mem = env.cost_estimate().budget().memory_bytes_cost();
+    env.cost_estimate().budget().reset_default();
+    a.mediate(&31, &big);
+    let cpu_w = env.cost_estimate().budget().cpu_instruction_cost();
+    let size = {
+        use soroban_sdk::xdr::ToXdr;
+        a.milestones().to_xdr(&env).len()
+    };
+    std::println!(
+        "R3 access(32): cpu={cpu} mem={mem}; mediate(32): cpu={cpu_w}; milestones xdr={size} bytes"
+    );
+    assert!(cpu < 10_000_000 && cpu_w < 20_000_000 && size < 32_000);
+}
+
+/// Propriedade sob sequências pseudoaleatórias de todas as funções,
+/// com mediador e contas congeladas: o contrato sempre guarda exatamente
+/// o que deve, ninguém recebe mais que o depositado, nenhuma etapa paga
+/// duas vezes, o mediador só decide etapa contestada e `Perpetual` só
+/// com pagamento integral.
+#[test]
+fn r3_ok_random_sequences_never_break_the_money_rules() {
+    for seed in 1..=150u64 {
+        let env = Env::new_with_config(soroban_sdk::testutils::EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        env.mock_all_auths();
+        env.ledger().set_timestamp(DAY);
+        let vendor = Address::generate(&env);
+        let client = Address::generate(&env);
+        let payer = Address::generate(&env);
+        let mediator = Address::generate(&env);
+        let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+        asset.issuer().set_flag(IssuerFlags::RevocableFlag);
+        let tok = TokenClient::new(&env, &asset.address());
+        let sac = StellarAssetClient::new(&env, &asset.address());
+        sac.mint(&client, &10_000);
+        sac.mint(&payer, &10_000);
+        let mk = |module: Symbol, amount: i128, due: u64, by: u64| MilestoneTerms {
+            module,
+            amount,
+            due: due * DAY,
+            grace: 2 * DAY,
+            deliver_by: by * DAY,
+            review: DAY,
+        };
+        let t = vec![
+            &env,
+            mk(inv(), 301, 5, 8),
+            mk(inv(), 1, 6, 9),
+            mk(rep(), 777, 7, 12),
+        ];
+        let id = env.register(
+            Agreement,
+            (
+                vendor.clone(),
+                client.clone(),
+                asset.address(),
+                t,
+                Some(mediator.clone()),
+            ),
+        );
+        let a = AgreementClient::new(&env, &id);
+        a.accept(&asset.address(), &1_079, &Some(mediator.clone()));
+        let mut x = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let mut rnd = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let mut now = DAY;
+        let total_supply = 20_000i128;
+        for _ in 0..60 {
+            let i = rnd(3) as u32;
+            let before = a.milestones().get(i).unwrap();
+            let h = BytesN::from_array(&env, &[rnd(3) as u8 + 1; 32]);
+            let op = rnd(14);
+            let ok = match op {
+                0 => a.try_deposit(&client, &i).is_ok(),
+                1 => a.try_deposit(&payer, &i).is_ok(),
+                2 => a.try_deliver(&i, &h).is_ok(),
+                3 => a.try_approve(&i, &h).is_ok(),
+                4 => a.try_dispute(&i).is_ok(),
+                5 => a.try_settle(&i, &(rnd(800) as i128)).is_ok(),
+                6 => a.try_mediate(&i, &(rnd(800) as i128)).is_ok(),
+                7 => a.try_release(&i).is_ok(),
+                8 => a.try_refund(&i).is_ok(),
+                9 => a.try_extend(&i, &(now + rnd(20) * DAY)).is_ok(),
+                10 => a
+                    .try_withdraw(if rnd(2) == 0 { &vendor } else { &client })
+                    .is_ok(),
+                11 => {
+                    let who = if rnd(2) == 0 { &vendor } else { &client };
+                    sac.set_authorized(who, &(rnd(2) == 0));
+                    true
+                }
+                _ => {
+                    now += rnd(15) * DAY + rnd(DAY);
+                    env.ledger().set_timestamp(now);
+                    true
+                }
+            };
+            let ms = a.milestones();
+            let after = ms.get(i).unwrap();
+            if op == 6 && ok {
+                assert!(
+                    before.disputed_at != 0 && !before.released && !before.refunded,
+                    "seed {seed}: ruling on undisputed"
+                );
+            }
+            if before.released || before.refunded {
+                assert_eq!(
+                    before, after,
+                    "seed {seed}: closed milestone changed (op {op})"
+                );
+            }
+            let open: i128 = ms
+                .iter()
+                .filter(|m| m.deposited_at != 0 && !m.released && !m.refunded)
+                .map(|m| m.terms.amount)
+                .sum();
+            let owed = a.owed(&vendor) + a.owed(&client);
+            assert_eq!(
+                tok.balance(&id),
+                open + owed,
+                "seed {seed}: balance (op {op})"
+            );
+            assert_eq!(
+                tok.balance(&vendor)
+                    + tok.balance(&client)
+                    + tok.balance(&payer)
+                    + tok.balance(&id),
+                total_supply,
+                "seed {seed}: supply"
+            );
+            let paid_in: i128 = ms
+                .iter()
+                .filter(|m| m.deposited_at != 0)
+                .map(|m| m.terms.amount)
+                .sum();
+            assert!(
+                tok.balance(&vendor) + a.owed(&vendor) <= paid_in,
+                "seed {seed}: vendor got more than deposited"
+            );
+            for m in ms.iter() {
+                assert!(m.paid >= 0 && m.paid <= m.terms.amount);
+                assert!(!(m.released && m.refunded));
+            }
+            for module in [inv(), rep()] {
+                if a.access(&module).state == Access::Perpetual {
+                    assert!(
+                        ms.iter()
+                            .filter(|m| m.terms.module == module)
+                            .all(|m| m.released && m.paid == m.terms.amount),
+                        "seed {seed}: perpetual unpaid"
+                    );
+                }
+            }
+        }
+    }
+}

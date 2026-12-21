@@ -52,6 +52,8 @@ export interface StatementLine {
   until: number;
   /** For `split`: who decided it. */
   by?: "both" | "mediator" | "timeout";
+  /** For `overdue`: the review window of the recorded delivery has already run out, so a deposit made now can't be contested. */
+  reviewOver?: boolean;
 }
 
 export interface Statement {
@@ -84,13 +86,16 @@ function line(m: MilestoneDetail, accepted: boolean, hasMediator: boolean, now: 
   if (m.released) {
     if (m.paid === m.amount) return { ...base, kind: "paid" };
     const by = m.splitByTimeout ? "timeout" : m.mediated ? "mediator" : "both";
-    return { ...base, kind: "split", by };
+    // As in `access`: a forced split restricts only on-time work, and only once due + grace has passed.
+    return { ...base, kind: "split", by, until: by === "timeout" && m.onTime ? m.due + m.grace : 0 };
   }
   if (!accepted) return { ...base, kind: "proposed", at: m.due };
   if (!m.deposited) {
     if (!m.onTime && now > m.deliverBy) return { ...base, kind: "vendor-late", at: m.deliverBy };
     if (now <= m.due) return { ...base, kind: "upcoming", at: m.due, until: m.due + m.grace };
-    return { ...base, kind: "overdue", at: m.due, until: m.due + m.grace };
+    // As in `review_ends`: a deposit made now counts as made at due + grace at the latest.
+    const reviewOver = m.deliveredAt !== 0 && now >= Math.max(m.deliveredAt, m.due + m.grace) + m.review;
+    return { ...base, kind: "overdue", at: m.due, until: m.due + m.grace, reviewOver };
   }
   if (m.disputedAt) {
     return { ...base, kind: "disputed", at: m.disputedAt, until: m.disputedAt + (hasMediator ? MEDIATED_PERIOD : DISPUTE_PERIOD) };
@@ -155,7 +160,7 @@ const T = {
     client: "Client",
     mediator: "Mediator",
     none: "none",
-    notGenuine: "WARNING: this contract does not run the audited paid-to-run code. Run `paid-to-run inspect` before relying on it.",
+    notGenuine: "WARNING: this contract does not run the published paid-to-run code. Run `paid-to-run inspect` before relying on it.",
     proposedHead: "PROPOSED TERMS: the client hasn't accepted them, so nothing is owed yet.",
     receiptHead: (total: string) => `RECEIPT: every milestone was paid to the vendor in full (${total}). Every module is the client's for good.`,
     noticeHead: (owed: string) => `PAYMENT NOTICE: ${owed} is past due. The software restricts only the unpaid modules; data can always be read and exported.`,
@@ -163,7 +168,10 @@ const T = {
     milestone: (n: number, mod: string, amt: string) => `Milestone ${n} · ${mod} · ${amt}`,
     paid: "Paid in full to the vendor.",
     split: (paid: string, by: string) => `Closed by ${by}: ${paid} to the vendor, the rest back to the client.`,
-    by: { both: "both parties", mediator: "the mediator's ruling", timeout: "the half split after an unresolved dispute (the module stays read-only)" },
+    by: { both: "both parties", mediator: "the mediator's ruling", timeout: "the half split after an unresolved dispute" },
+    splitLate: " The work was delivered late, so this milestone restricts nothing.",
+    splitRestricts: (d: string, already: boolean) => (already ? ` The module has been read-only since ${d}; this milestone can't be paid any more.` : ` The module turns read-only on ${d}; this milestone can't be paid any more.`),
+    reviewOver: " The review window of the recorded delivery is over: a deposit made now goes to the vendor without a new review.",
     refunded: "The deposit went back to the client.",
     overdue: (due: string, grace: string, readOnly: boolean) =>
       readOnly ? `OVERDUE since ${due}. The module has been read-only since ${grace}. Paying restores it at once.` : `OVERDUE since ${due}. Grace period until ${grace}, then the module turns read-only.`,
@@ -188,7 +196,7 @@ const T = {
     client: "Cliente",
     mediator: "Mediador",
     none: "nenhum",
-    notGenuine: "ATENÇÃO: este contrato não roda o código auditado do paid-to-run. Rode `paid-to-run inspect` antes de confiar nele.",
+    notGenuine: "ATENÇÃO: este contrato não roda o código publicado do paid-to-run. Rode `paid-to-run inspect` antes de confiar nele.",
     proposedHead: "TERMOS PROPOSTOS: o cliente ainda não aceitou, então nada é devido.",
     receiptHead: (total: string) => `QUITAÇÃO: todas as etapas foram pagas integralmente ao fornecedor (${total}). Todos os módulos são do cliente para sempre.`,
     noticeHead: (owed: string) => `AVISO DE PAGAMENTO: ${owed} em atraso. O software restringe só os módulos não pagos; os dados continuam podendo ser lidos e exportados.`,
@@ -196,7 +204,10 @@ const T = {
     milestone: (n: number, mod: string, amt: string) => `Etapa ${n} · ${mod} · ${amt}`,
     paid: "Paga integralmente ao fornecedor.",
     split: (paid: string, by: string) => `Encerrada por ${by}: ${paid} ao fornecedor, o restante de volta ao cliente.`,
-    by: { both: "acordo entre as partes", mediator: "decisão do mediador", timeout: "divisão pela metade após contestação sem solução (o módulo segue somente leitura)" },
+    by: { both: "acordo entre as partes", mediator: "decisão do mediador", timeout: "divisão pela metade após contestação sem solução" },
+    splitLate: " O trabalho foi entregue com atraso, então esta etapa não restringe nada.",
+    splitRestricts: (d: string, already: boolean) => (already ? ` O módulo está somente leitura desde ${d}; esta etapa não pode mais ser paga.` : ` O módulo fica somente leitura em ${d}; esta etapa não pode mais ser paga.`),
+    reviewOver: " A janela de revisão da entrega registrada já acabou: um depósito feito agora vai para o fornecedor sem nova revisão.",
     refunded: "O depósito voltou para o cliente.",
     overdue: (due: string, grace: string, readOnly: boolean) =>
       readOnly ? `EM ATRASO desde ${due}. O módulo está somente leitura desde ${grace}. Pagar libera na hora.` : `EM ATRASO desde ${due}. Carência até ${grace}; depois o módulo fica somente leitura.`,
@@ -228,7 +239,10 @@ export function formatStatement(s: Statement, lang: "en" | "pt" = "en"): string 
   out.push(`${t.client}: ${s.client}`);
   out.push(`${t.mediator}: ${s.mediator ?? t.none}`, "");
   if (!s.genuine) out.push(t.notGenuine, "");
-  if (!s.accepted) out.push(t.proposedHead);
+  // A contract that isn't the published code gets no receipt and no notice: its answers prove nothing.
+  if (!s.genuine) {
+    /* warning above only */
+  } else if (!s.accepted) out.push(t.proposedHead);
   else if (s.lines.every((l) => l.kind === "paid")) out.push(t.receiptHead(amt(s.total)));
   else if (s.overdueTotal > 0n) out.push(t.noticeHead(amt(s.overdueTotal)));
   if (s.accepted) out.push(t.paidSoFar(amt(s.paidTotal), amt(s.total)));
@@ -238,9 +252,12 @@ export function formatStatement(s: Statement, lang: "en" | "pt" = "en"): string 
     let text: string;
     switch (l.kind) {
       case "paid": text = t.paid; break;
-      case "split": text = t.split(amt(l.paid), t.by[l.by ?? "both"]); break;
+      case "split":
+        text = t.split(amt(l.paid), t.by[l.by ?? "both"]);
+        if (l.by === "timeout") text += l.until ? t.splitRestricts(date(l.until), s.asOf > l.until) : t.splitLate;
+        break;
       case "refunded": text = t.refunded; break;
-      case "overdue": text = t.overdue(date(l.at), date(l.until), s.asOf > l.until); break;
+      case "overdue": text = t.overdue(date(l.at), date(l.until), s.asOf > l.until) + (l.reviewOver ? t.reviewOver : ""); break;
       case "upcoming": text = t.upcoming(date(l.at)); break;
       case "vendor-late": text = t.vendorLate(date(l.at)); break;
       case "awaiting-delivery": text = t.awaiting(date(l.at)); break;

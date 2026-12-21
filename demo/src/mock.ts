@@ -275,7 +275,7 @@ export class MockChain implements Chain {
       code: {
         state: "simulated",
         hash: AGREEMENT_WASM_HASH,
-        detail: "Mock mode. On testnet this compares the contract's code hash with the audited build before you sign.",
+        detail: "Mock mode. On testnet this compares the contract's code hash with the published build before you sign.",
       },
       parties: { ...a.parties },
       milestones,

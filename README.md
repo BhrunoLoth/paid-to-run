@@ -8,22 +8,22 @@
 
 **Check it in 60 seconds**
 
-- **The real case, on testnet:** [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid.
-- **Ask it what the software may do** (Node 22.12+, no Rust needed). Expected: `stream: perpetual (chain)`, `support: readonly (chain)`.
+- **The real case, replayed on testnet** (with the vendor's own test keys and a demo token): [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid.
+- **Ask it what the software may do** (Node 22.12+, no Rust needed). Expected: `stream: perpetual (chain)`, `support: readonly (chain)`. A line ending in `(offline)` with exit code 3 means testnet RPC wasn't reached: that is the SDK's offline rule, not the chain's answer.
 
   ```bash
   cd sdk && npm ci && npm run build
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
 - **Or let an API answer it:** a write to `support` gets [HTTP 402 Payment Required](#http-402-payment-required) naming the agreement; a read still gets 200.
-- **Check a contract before signing, or get its statement:** `paid-to-run inspect` says whether an address runs the audited code and spells out its terms; `paid-to-run statement --lang pt` prints a receipt or a payment notice ([how](#before-signing-and-after-inspect-and-statement)).
+- **Check a contract before signing, or get its statement:** `paid-to-run inspect` says whether an address runs the published code and spells out its terms; `paid-to-run statement --lang pt` prints a receipt or a payment notice ([how](#before-signing-and-after-inspect-and-statement)).
 - **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
 
 How it works:
 
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work. Once every milestone of a module is paid, it is `Perpetual`: the agreement can never restrict it again.
 - **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
-- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Before signing, the client's screen checks that the address runs this audited build. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
+- **The rules can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it; the vendor can only give the client more time to pay (`extend`). Before signing, the client's screen checks that the address runs this published build. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
 |---|---|
@@ -32,7 +32,7 @@ How it works:
 | Not deposited, before the due date | `Active` |
 | Not deposited, past due, inside the grace period | `Grace`: works, with a warning |
 | Not deposited, grace period over | `ReadOnly`: read and export still work, nothing is deleted |
-| Disputed, no deal or ruling in 30 days (60 with a mediator), split in half | `ReadOnly`: half paid is not paid |
+| Disputed, no deal or ruling in 30 days (60 with a mediator), split in half | `ReadOnly` once the due date and grace have passed (work delivered on time): half paid is not paid, and the milestone can't be paid any more |
 | Delivered late, or nothing delivered by the deadline | `Active`: only work delivered on time can restrict |
 | Every milestone of the module paid to the vendor in full | `Perpetual`: this agreement can never restrict the module again |
 
@@ -63,7 +63,7 @@ It isn't just us:
 - 62% of New York freelancers have not been paid for work they did, and fewer than 1% went to court ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
 - Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
 
-Payment platforms move money. Escrow services hold it. Neither tells the software what was paid for, and neither protects the client from a vendor who controls the software. paid-to-run puts both in one contract that both sides can read.
+Billing platforms can tell the software what was paid (Stripe Entitlements does), but the vendor controls them, so the client has no protection from a vendor who controls the software. Escrow services protect the money but tell the software nothing. paid-to-run puts both in one contract that both sides can read.
 
 ## The idea is from 1997. The care is new.
 
@@ -102,11 +102,11 @@ Planned launch price, not on sale yet and still being validated with software ho
 
 ## Why Stellar
 
-- **USDC is native.** Circle issues USDC on Stellar, and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire.
+- **USDC is issued on Stellar.** Circle issues USDC directly on Stellar (no bridge), and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire.
 - **Only Stellar Asset Contracts are accepted.** The constructor checks that the token's code is a Stellar Asset Contract, so no party, not even the vendor, controls how the payment token behaves. Tokens that take a fee on transfer are refused at deposit, and a payout blocked by the issuer waits in the contract for `withdraw` instead of blocking the other side.
-- **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. Only state changes (deposit, deliver, approve, dispute) are transactions.
+- **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. On testnet the public RPC is free; on mainnet the vendor uses an RPC provider. Only state changes (deposit, deliver, approve, dispute) are transactions.
 - **Terms fixed at creation.** A Soroban constructor stores the terms when the contract is created, and the contract has no function that replaces its own code.
-- **It lives as long as the deal.** Every state change extends the agreement's life on chain, and anyone can call `bump`.
+- **It lives as long as the deal.** When less than 30 days of life are left, every state change, or a `bump` that anyone can call, extends the agreement to about 180 days.
 
 ## Not a marketplace: the infrastructure of the contract you already close
 
@@ -120,6 +120,7 @@ paid-to-run doesn't find clients or freelancers. It's for a software house and a
 | [Otorga](https://github.com/RaYYeR220/otorga) (built on Trustless Work) | one named arbiter; its README says there is no fallback if the arbiter disappears | no |
 | [Pacta](https://github.com/ralphcoins/pacta) | a jury of staked jurors, by majority | no |
 | [LinkBayar](https://github.com/lembang78/linkbayar) | an arbiter | once: a paid link unlocks content |
+| [SealedMilestone](https://github.com/pikyoe/sealed-milestone) | an arbiter; silence pays, a deadline refunds, half each if the arbiter doesn't decide in 14 days | no |
 | **paid-to-run** | an optional mediator both sides named, or a split both sign; if nobody acts, half each after 30 days (60 with a mediator) | **yes, continuously**: `Active`, `Grace`, `ReadOnly`, `Perpetual` per module |
 
 **What a software house and its client use today instead.**
@@ -136,8 +137,8 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source, checked by CI |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 35 unit tests |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 71 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/`, and [anyone can compare it with the bytes on testnet](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes) |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 45 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
@@ -152,7 +153,7 @@ Requirements: Rust (pinned in `rust-toolchain.toml`) with the `wasm32v1-none` ta
 cargo test                        # contract unit tests
 stellar contract build            # target/wasm32v1-none/release/agreement.wasm
 ./scripts/deploy-testnet.sh       # live-demo agreement: inventory goes grace in 3 min, read-only in 6
-./scripts/congress-case.sh        # the real case, about 3 minutes, writes deployments/testnet-congress.json
+./scripts/congress-case.sh        # the real case, about 3 minutes, writes deployments/local/testnet-congress.json
 cd sdk && npm ci && npm test
 node dist/cli.js status <AGREEMENT_ID> stream support --network testnet
 ```
@@ -186,7 +187,7 @@ export async function POST(req: Request) { return (await guard(req)) ?? handle(r
 The real congress case answers it on testnet: `support` was delivered and never paid, `stream` was paid in full.
 
 ```bash
-cd sdk && npm ci && npm run build
+cd "$(git rev-parse --show-toplevel)/sdk" && npm ci && npm run build
 node examples/http-402.mjs CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ &
 curl -i -X POST http://localhost:8402/support   # 402 Payment Required, application/problem+json naming the agreement
 curl -i http://localhost:8402/support           # 200: reading still works
@@ -200,25 +201,25 @@ Every guarded response carries `Paid-To-Run-Access` (and `Paid-To-Run-Until` whe
 The delivery hash also protects the client. `verifyBuild(module, sha256)` asks the agreement whether a build is the delivery recorded for that module, and whether it was paid in full; `paid-to-run verify` does it for a file. A client can check, at any time and without asking the vendor, that the system running is exactly what they reviewed and paid for, and not a version swapped in later.
 
 ```bash
-cd sdk && npm ci && npm run build
+cd "$(git rev-parse --show-toplevel)/sdk" && npm ci && npm run build
 printf congress-stream-26h > /tmp/stream-delivery    # in the congress case, the "build" was this text
 node dist/cli.js verify CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream /tmp/stream-delivery
 # stream: paid (sha256 11c9b6ac…), then: the delivery recorded for milestone 0 of "stream", paid to the vendor in full
 ```
 
-Exit codes: 0 paid in full, 4 recorded but not paid in full (in review, disputed, split, refunded), 5 not recorded (never delivered, or replaced by a later fix), 3 the chain wasn't reached. The agreement keeps only each milestone's latest delivery, so an earlier build that a fix replaced answers 5.
+Exit codes: 0 paid in full, 4 recorded but not paid in full (in review, disputed, split, refunded), 5 not recorded (never delivered, or replaced by a later fix), 3 the chain wasn't reached, 1 a missing file or an error. The agreement keeps only each milestone's latest delivery, so an earlier build that a fix replaced answers 5.
 
 ## Before signing, and after: inspect and statement
 
-A client asked to sign an agreement should know it is the real thing. `checkCode()` reads the code hash from the contract's ledger entry and compares it with the audited build (`189efe73…`, the one this source rebuilds to). It is genuine only if the hash is fixed and matches. Code that follows another contract's reference (CAP-85) is never called genuine, even when it runs the same build today, because whoever controls that reference can swap it. The web demo shows this check as a seal on the client's accept card, followed by the terms in plain words.
+A client asked to sign an agreement should know it is the real thing. `checkCode()` reads the code hash from the contract's ledger entry and compares it with the published build (`189efe73…`, the one this source rebuilds to). "Published" means public and reproducible, not professionally audited: the reviews are in [AUDIT.md](AUDIT.md). It is genuine only if the hash is fixed and matches. Code that follows another contract's reference (CAP-85) is never called genuine, even when it runs the same build today, because whoever controls that reference can swap it. The web demo shows this check as a seal on the client's accept card, followed by the terms in plain words. Verifying source is not new on Stellar ([SEP-55](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0055.md), contract build verification, is a draft standard for it); what this adds is the check on the client's own screen, right before they sign.
 
 ```bash
-cd sdk && npm ci && npm run build
+cd "$(git rev-parse --show-toplevel)/sdk" && npm ci && npm run build
 node dist/cli.js inspect CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ
 # GENUINE: CBSH4FYE… (Stellar testnet), then the parties, the mediator and each milestone in plain words
 ```
 
-Exit codes: 0 genuine, 6 not the audited code, 3 the chain wasn't reached, 1 not an agreement.
+Exit codes: 0 genuine, 6 not the published code, 3 the chain wasn't reached, 1 not an agreement or an invalid ID.
 
 After signing, `statement()` turns the agreement's state into a text either side can paste into an e-mail: a receipt when everything was paid, a payment notice for what is overdue, and where each open milestone stands, with a link anyone can check. In English or Portuguese:
 
@@ -227,20 +228,21 @@ node dist/cli.js statement CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VH
 # AVISO DE PAGAMENTO: 3,00 PTRUSD em atraso. … Etapa 0 · stream: paga integralmente. Etapa 1 · support: em atraso, somente leitura
 ```
 
-Exit codes: 0 nothing overdue, 7 something is overdue, 3 the chain wasn't reached, 1 not an agreement. In the real case, the notice that took us a month to put together is one command. A statement is a reading of the on-chain record, not a legal document by itself; the [clause template](docs/clause-template.md) is what ties that record to the services contract.
+Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code (no receipt or notice is printed then), 3 the chain wasn't reached, 1 not an agreement or an invalid ID. Wrong usage exits 2. In the real case, the notice that took us a month to put together is one command. A statement is a reading of the on-chain record, not a legal document by itself; the [clause template](docs/clause-template.md) is what ties that record to the services contract.
 
 ## What it does not protect
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
-- **The contract doesn't judge disputes; people do.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, both sides can sign any split (`settle`), or the mediator named in the terms can rule any split (`mediate`). With no deal and no ruling after 30 days (60 when there is a mediator), anyone can close it with a half-and-half split, so neither side, nor a mediator who disappears, can sit on the money; the module then stays read-only, because half paid is not paid.
+- **The contract doesn't judge disputes; people do.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, both sides can sign any split (`settle`), or the mediator named in the terms can rule any split (`mediate`). With no deal and no ruling after 30 days (60 when there is a mediator), anyone can close it with a half-and-half split, so neither side, nor a mediator who disappears, can sit on the money. For work delivered on time, the module is then read-only once the due date and grace have passed, because half paid is not paid, and that milestone can't be paid any more: the parties settle the rest outside the contract.
 - **Without a mediator, the half split can pay for poor work.** A vendor who records any delivery on time and waits out a dispute still gets half after 30 days, and a client who disputes good work gets half back. When a milestone is worth arguing over, name a mediator.
-- **A mediator is trusted.** They can give any part of a disputed milestone to either side, and only on milestones the client disputed. Both sides must agree on who it is: the vendor names them when proposing, and the client restates the same address when accepting. Who they are and what they charge belong in the signed master agreement.
+- **A mediator is trusted.** They can give any part of a disputed milestone to either side, and only on milestones the client disputed. Both sides must agree on who it is: the vendor names them when proposing, and the client restates the same address when accepting. Who they are and what they charge belong in the signed master agreement. A mediator who sides with the client can rule almost nothing to the vendor, and the module is then free: that is the trust both sides place in them.
 - **A vendor who misses the delivery deadline loses the leverage for that milestone.** Late work never restricts the module, and the client may refuse it during its review window and get the deposit back; the module stays `Active`.
 - **Refunds go to the client**, also when someone else made the deposit on the client's behalf.
 - **No delivery recorded by the deadline means no restriction.** For a monthly fee on software already delivered, the vendor records the delivery hash as soon as the client accepts; otherwise the module can't be restricted and a deposit can be refunded.
 - **A delivery hash proves when something was delivered, not what it was worth.**
-- **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time. The contract only accepts a Stellar Asset Contract (such as USDC's), so no party controls how the token behaves. A payout to a frozen account doesn't block the other side: it waits in the contract for `withdraw`.
-- **The agreement must be kept alive.** Every state change extends its life on chain by about six months, and anyone can call `bump` to extend it. One left untouched for longer is archived (funds stay safe) and must be restored before it answers again.
+- **The token issuer can freeze accounts, and some can claw funds back.** With a regulated stablecoin such as USDC, the issuer can block transfers into or out of the contract. Tokens that take a fee on transfer are refused at deposit time. The contract only accepts a Stellar Asset Contract (such as USDC's), so neither party controls how the token behaves; the issuer keeps its own powers (freeze, clawback, minting). A payout to a frozen account doesn't block the other side: it waits in the contract for `withdraw`.
+- **The agreement must be kept alive.** When less than 30 days of life are left, any state change or a `bump` (anyone can call it) extends it to about six months. One left untouched for longer is archived (funds stay safe) and must be restored before it answers again.
+- **The offline rule lives in memory.** The SDK keeps the last chain answer only while the app runs. With the open rule (the default), an app that has never reached the chain treats a module as `Active`; with the closed rule, as read-only, and the HTTP 402 guard answers 503 to writes until the chain answers once (unless `allowUnverifiedWrites` is set). A vendor who hosts the software controls that network path; a client who runs it can cut it, which is the self-hosted case above.
 - **Deposits are held by the contract** until they are released or refunded. Only the rules above move them.
 
 ## Legal design

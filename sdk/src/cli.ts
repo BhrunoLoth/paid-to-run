@@ -55,15 +55,15 @@ function fail(what: string, e: unknown): void {
   process.exitCode = agreement ? 1 : 3;
 }
 
-// inspect: before signing, is this the audited code, and what do the terms say?
-// Exit 0 genuine, 6 not the audited code (or its code can be swapped), 3 chain not reached, 1 error.
+// inspect: before signing, is this the published code, and what do the terms say?
+// Exit 0 genuine, 6 not the published code (or its code can be swapped), 3 chain not reached, 1 error.
 if (cmd === "inspect") {
   try {
-    // The code first: an address that isn't the audited code may not answer like an agreement at all.
+    // The code first: an address that isn't the published code may not answer like an agreement at all.
     const code = await ptr.checkCode();
     if (!code.genuine) {
       const hash = code.code.kind === "wasm" ? code.code.hash : code.code.kind === "external" ? (code.code.hash ?? "unknown") : "none (token)";
-      console.log(`NOT THE AUDITED CODE: ${contractId} (Stellar ${network})`);
+      console.log(`NOT THE PUBLISHED CODE: ${contractId} (Stellar ${network})`);
       console.log(`  code    ${hash}`);
       console.log(`  ${code.detail}`);
       process.exit(6);
@@ -72,13 +72,13 @@ if (cmd === "inspect") {
     const amt = (v: bigint) => formatAmount(v, i.symbol);
     const days = (s: number) => (s % 86_400 === 0 ? `${s / 86_400} day${s === 86_400 ? "" : "s"}` : `${s} seconds`);
     const hash = i.code.code.kind === "wasm" ? i.code.code.hash : i.code.code.kind === "external" ? (i.code.code.hash ?? "unknown") : "none (token)";
-    console.log(`${i.code.genuine ? "GENUINE" : "NOT THE AUDITED CODE"}: ${i.contractId} (Stellar ${i.network})`);
+    console.log(`${i.code.genuine ? "GENUINE" : "NOT THE PUBLISHED CODE"}: ${i.contractId} (Stellar ${i.network})`);
     console.log(`  code    ${hash}${i.code.code.kind === "external" ? ` (follows "${i.code.code.tag}" of ${i.code.code.owner})` : ""}`);
     console.log(`  ${i.code.detail}`);
     console.log("");
     console.log(`Vendor    ${i.vendor}`);
     console.log(`Client    ${i.client}`);
-    console.log(`Token     ${i.symbol ?? "?"} ${i.token}`);
+    console.log(`Token     ${i.tokenName ?? i.symbol ?? "?"} ${i.token}`);
     console.log(`Mediator  ${i.mediator ?? "none: a dispute nobody settles is split in half after 30 days"}`);
     console.log(`Total     ${amt(i.total)} in ${i.milestones.length} milestone${i.milestones.length === 1 ? "" : "s"}`);
     console.log(`Status    ${i.accepted ? "accepted by the client: the terms can't change" : "proposed: waiting for the client to accept"}`);
@@ -97,12 +97,12 @@ if (cmd === "inspect") {
 }
 
 // statement: a receipt for what was paid, a notice for what is overdue.
-// Exit 0 nothing overdue, 7 something is overdue, 3 chain not reached, 1 error.
+// Exit 0 nothing overdue, 7 something is overdue, 6 not the published code, 3 chain not reached, 1 error.
 if (cmd === "statement") {
   try {
     const s = statement(await ptr.inspect(), Math.floor(Date.now() / 1000));
     console.log(formatStatement(s, lang));
-    process.exitCode = s.overdueTotal > 0n ? 7 : 0;
+    process.exitCode = !s.genuine ? 6 : s.overdueTotal > 0n ? 7 : 0;
   } catch (e) {
     fail(contractId, e);
   }

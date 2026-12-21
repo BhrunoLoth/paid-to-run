@@ -53,7 +53,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
       title: g.settingUp ? "Creating the agreement…" : "Create a demo agreement",
       body: g.mock
         ? "A vendor (Northwind Studio) and a client (Aurora Joias) get an agreement with two milestones. Here the contract's rules run in this page, with a clock you can speed up."
-        : "This creates two fresh testnet accounts, a demo dollar token and the agreement contract, in about 20 seconds. Every step is a real Stellar transaction.",
+        : "This creates fresh testnet accounts, a demo dollar token and the agreement contract, in about 20 seconds. Every step is a real Stellar transaction.",
       target: g.settingUp ? null : `#overlay ${act("setup")}`,
     };
   }
@@ -71,7 +71,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
       title: "The client accepts the terms",
       body: `On the left, the vendor proposed two milestones: <b>inventory</b> (${amt(inv)}) and <b>reports</b> (${amt(rep)}). On the right, the client signs them${
         hasMed ? ", and the mediator both sides named" : ""
-      }. First the seal checks that the contract runs the audited paid-to-run code, then the terms are listed in plain words. After this, nobody can change them, not even the vendor.`,
+      }. First the seal checks that the contract runs the published paid-to-run code, then the terms are listed in plain words. After this, nobody can change them, not even the vendor.`,
       target: `#client ${act("accept")}`,
       // The due dates are fixed at deployment, so the demo's short clocks already run while the client reads.
       hint: `Click <b>Accept terms</b> in the client's agreement card. The demo's timers are short and already running: Inventory is due in ${cd(inv.terms.due)}.`,

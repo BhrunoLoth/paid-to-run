@@ -404,7 +404,7 @@ export class TestnetChain implements Chain {
   }
 
   /**
-   * Compares the contract's code hash with the audited build (the SDK's
+   * Compares the contract's code hash with the published build (the SDK's
    * `checkCode`). A fixed WASM hash can't change under this code, so a
    * definite answer is kept; a failed check is retried on the next read.
    */

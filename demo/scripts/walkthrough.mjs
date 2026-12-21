@@ -76,7 +76,7 @@ await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
 await page.waitForSelector('.mod[data-module="inventory"]');
 await expectGuide("The client accepts the terms", "accept:", "after setup, the client accepts");
-expect(await page.locator("#client .seal.seal-simulated", { hasText: "Audited contract check" }).isVisible(), "the accept card shows the code seal, labelled simulated in the mock");
+expect(await page.locator("#client .seal.seal-simulated", { hasText: "Genuine contract check" }).isVisible(), "the accept card shows the code seal, labelled simulated in the mock");
 {
   const terms = await page.locator("#client .terms-plain").innerText();
   expect(/inventory/.test(terms) && /reports/.test(terms) && /Pay in/.test(terms) && /silence pays/.test(terms), "the accept card lists the terms in plain words");

@@ -48,7 +48,7 @@ test("a write to a read-only module gets a 402 problem naming the agreement", as
       source: "chain",
     },
   );
-  assert.match(d.problem!.detail, /unpaid past the grace period/);
+  assert.match(d.problem!.detail, /unpaid past its grace period/);
 });
 
 test("writes pass when the module is paid, perpetual or in grace (with its deadline)", async () => {
@@ -59,12 +59,13 @@ test("writes pass when the module is paid, perpetual or in grace (with its deadl
   assert.equal(g.headers["Paid-To-Run-Until"], "2026-01-01T00:00:00.000Z");
 });
 
-test("closed offline rule: 402 says the agreement couldn't be read, not that it is unpaid", async () => {
+test("never reached the agreement: 503, and the body says so rather than that it is unpaid", async () => {
   const p = new PaidToRun({ contractId: ID, offlinePolicy: "closed", reader: async () => { throw new Error("ECONNREFUSED"); } });
   const d = await decide(p, "inventory", "PUT");
   assert.equal(d.allow, false);
   assert.equal(d.problem!.source, "offline");
-  assert.match(d.problem!.detail, /couldn't be read/);
+  assert.equal(d.problem!.status, 503);
+  assert.match(d.problem!.detail, /hasn't reached the agreement/);
 });
 
 test("options: custom read methods and agreement page", async () => {
