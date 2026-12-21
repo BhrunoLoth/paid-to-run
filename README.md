@@ -139,7 +139,7 @@ Offline policy: the SDK keeps the last chain answer for 72 hours when the networ
 
 ## Legal design
 
-Not legal advice. The design follows a preliminary review:
+Not legal advice. The design follows a preliminary review. A clause template for the signed master agreement, in English and Portuguese, is in [docs/clause-template.md](docs/clause-template.md).
 
 - Business-to-business only. Not for consumer contracts.
 - The on-chain agreement is referenced by a signed master agreement, which ties each Stellar address to a company. The on-chain `accept` proves which key accepted, not which company.
