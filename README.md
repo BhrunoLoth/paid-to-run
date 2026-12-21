@@ -1,9 +1,26 @@
 # paid-to-run
 
-**A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment.
+**A software deal that neither side can hold hostage.** A Soroban agreement between a software vendor and a business client, split into milestones. Each milestone pays for one module of the software, and the software follows the payment: it asks the contract `access(module)` and gets `Active`, `Grace`, `ReadOnly` or `Perpetual`.
 
+![The client's software reading the contract: the unpaid Inventory module is read-only, with export still working; the Reports module, paid in full, is the client's for good](docs/demo-readonly.png)
+
+*The [web demo](demo): the vendor's console (left) and the client's software (right) read the same agreement. Inventory's milestone is unpaid and past its grace period, so it is read-only and export still works; Reports was paid in full, so it is the client's for good. Shown in mock mode; the same page creates and runs a real agreement on testnet.*
+
+**Check it in 60 seconds**
+
+- **The real case, on testnet:** [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid.
+- **Ask it what the software may do** (Node 22.12+, no Rust needed). Expected: `stream: perpetual (chain)`, `support: readonly (chain)`.
+
+  ```bash
+  cd sdk && npm ci && npm run build
+  node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
+  ```
+- **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
+
+How it works:
+
+- **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work. Once every milestone of a module is paid, it is `Perpetual`: the agreement can never restrict it again.
 - **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
-- **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work.
 - **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
@@ -32,6 +49,18 @@ deposit ─┬─ deliver ─┬─ client approves the hash ──────�
 
 The review window starts when both the delivery and the deposit are there, so work delivered before payment still gets a full review. A delivery made on time stays on time, even if a fix is sent after the deadline. Late work can be refused (refund) during its review window; after that, silence pays it like any other delivery. Sending a new delivery doesn't erase a dispute: the client approves the fix by its hash.
 
+## Why this exists
+
+Built by Valhalla Over Digital, a Brazilian software house, from its own collections problem. One real job: 26 hours of live-stream and speaker support for a two-day international congress, delivered in full. 57% was paid. The rest took more than a month of chasing, screenshots and an out-of-court notice. The amount was small, which is the point: **when a debt is small, collecting it costs more than it's worth**, so the vendor gives up or loses days. Recurring fees for systems already delivered have the same problem: chasing payments and matching receipts by hand.
+
+It isn't just us:
+
+- 59% of US small businesses have invoices more than 30 days overdue, with US$17.7k outstanding on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
+- 62% of New York freelancers have not been paid for work they did, and fewer than 1% went to court ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
+- Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
+
+Payment platforms move money. Escrow services hold it. Neither tells the software what was paid for, and neither protects the client from a vendor who controls the software. paid-to-run puts both in one contract that both sides can read.
+
 ## What each side gets
 
 | | The vendor (software house) | The client (business) |
@@ -40,6 +69,26 @@ The review window starts when both the delivery and the deposit are there, so wo
 | If the other side stalls | An unpaid module falls to read-only by itself, with no collection calls | Gets the deposit back if nothing is delivered on time |
 | If they disagree | A neutral mediator they both named decides; nobody can stall forever (half each after 30 or 60 days, module read-only) | Can dispute inside the review window; silence no longer pays; the mediator looks at what was asked and what was delivered |
 | Always | A public record of terms, deliveries and payments | Data is never deleted; read and export always work |
+
+## Who it's for
+
+Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
+
+**How the client pays.** The client needs a Stellar account that holds the agreement's token (for USDC, a trustline) and buys USDC at an exchange or through a Stellar anchor. The client doesn't have to pay from that account: `deposit(from, index)` takes the payer's own signature, so a finance team or a payment partner can fund a milestone for the client. Refunds still go to the client. Paying in reais through Pix via a local anchor is on the roadmap.
+
+## How it makes money
+
+The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
+
+Planned launch price, not on sale yet: **R$ 149 per agreement, or R$ 390 a month for unlimited agreements.** On a R$ 30 thousand project split into three milestones, that is 0.5%.
+
+## Why Stellar
+
+- **USDC is native.** Circle issues USDC on Stellar, and the contract moves it through its Stellar Asset Contract. A Brazilian vendor and a client abroad settle a milestone in seconds, without a bank wire.
+- **Only Stellar Asset Contracts are accepted.** The constructor checks that the token's code is a Stellar Asset Contract, so no party, not even the vendor, controls how the payment token behaves. Tokens that take a fee on transfer are refused at deposit, and a payout blocked by the issuer waits in the contract for `withdraw` instead of blocking the other side.
+- **Asking costs nothing.** `access(module)` is a read: the SDK simulates it against an RPC and never submits a transaction, so the vendor's software can ask on every screen without a key or a fee. Only state changes (deposit, deliver, approve, dispute) are transactions.
+- **Terms fixed at creation.** A Soroban constructor stores the terms when the contract is created, and the contract has no function that replaces its own code.
+- **It lives as long as the deal.** Every state change extends the agreement's life on chain, and anyone can call `bump`.
 
 ## Not a marketplace: the infrastructure of the contract you already close
 
@@ -64,26 +113,6 @@ paid-to-run doesn't find clients or freelancers. It's for a software house and a
 | The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
 
 Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
-
-## Why this exists
-
-Built by Valhalla Over Digital, a Brazilian software house, from its own collections problem. One real job: 26 hours of live-stream and speaker support for a two-day international congress, delivered in full. 57% was paid. The rest took more than a month of chasing, screenshots and an out-of-court notice. The amount was small, which is the point: **when a debt is small, collecting it costs more than it's worth**, so the vendor gives up or loses days. Recurring fees for systems already delivered have the same problem: chasing payments and matching receipts by hand.
-
-It isn't just us:
-
-- 59% of US small businesses have invoices more than 30 days overdue, with US$17.7k outstanding on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
-- 62% of New York freelancers have not been paid for work they did, and fewer than 1% went to court ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
-- Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
-
-Payment platforms move money. Escrow services hold it. Neither tells the software what was paid for, and neither protects the client from a vendor who controls the software. paid-to-run puts both in one contract that both sides can read.
-
-## Who it's for
-
-Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
-
-## How it makes money
-
-The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
 ## Status
 
@@ -128,6 +157,7 @@ Offline policy: the SDK keeps the last chain answer for 72 hours when the networ
 
 - **Self-hosted software can be patched.** If the client runs the code, they can remove the SDK. There the value is the neutral on-chain record of terms, deliveries and payments, which supports collection. The lock is real for software the vendor hosts.
 - **The contract doesn't judge disputes; people do.** A dispute inside the review window stops silence from paying the vendor. The client can approve a fix, both sides can sign any split (`settle`), or the mediator named in the terms can rule any split (`mediate`). With no deal and no ruling after 30 days (60 when there is a mediator), anyone can close it with a half-and-half split, so neither side, nor a mediator who disappears, can sit on the money; the module then stays read-only, because half paid is not paid.
+- **Without a mediator, the half split can pay for poor work.** A vendor who records any delivery on time and waits out a dispute still gets half after 30 days, and a client who disputes good work gets half back. When a milestone is worth arguing over, name a mediator.
 - **A mediator is trusted.** They can give any part of a disputed milestone to either side, and only on milestones the client disputed. Both sides must agree on who it is: the vendor names them when proposing, and the client restates the same address when accepting. Who they are and what they charge belong in the signed master agreement.
 - **A vendor who misses the delivery deadline loses the leverage for that milestone.** Late work never restricts the module, and the client may refuse it during its review window and get the deposit back; the module stays `Active`.
 - **Refunds go to the client**, also when someone else made the deposit on the client's behalf.
