@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // paid-to-run status <contractId> <module...> [--network testnet|mainnet]
-import { PaidToRun } from "./index.js";
+// paid-to-run verify <contractId> <module> <file> [--network testnet|mainnet]
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { AgreementError, PaidToRun } from "./index.js";
 
 const args = process.argv.slice(2);
 const netIdx = args.indexOf("--network");
@@ -11,12 +14,32 @@ if (network !== "testnet" && network !== "mainnet") {
   console.error(`unknown network "${network}": use testnet or mainnet`);
   process.exit(2);
 }
-if (cmd !== "status" || !contractId || modules.length === 0) {
-  console.error("usage: paid-to-run status <contractId> <module...> [--network testnet|mainnet]");
+const USAGE = `usage: paid-to-run status <contractId> <module...> [--network testnet|mainnet]
+       paid-to-run verify <contractId> <module> <file> [--network testnet|mainnet]`;
+if (!contractId || (cmd === "status" && modules.length === 0) || (cmd === "verify" && modules.length !== 2) || (cmd !== "status" && cmd !== "verify")) {
+  console.error(USAGE);
   process.exit(2);
 }
 
 const ptr = new PaidToRun({ contractId, network });
+
+// verify: is this file the build the agreement records, and was it paid?
+// Exit 0 paid in full, 4 recorded but not paid in full, 5 not recorded, 3 chain not reached, 1 error.
+if (cmd === "verify") {
+  const [module, file] = modules;
+  try {
+    const build = createHash("sha256").update(await readFile(file)).digest("hex");
+    const r = await ptr.verifyBuild(module, build);
+    console.log(`${module}: ${r.status} (sha256 ${build})`);
+    console.log(r.detail);
+    process.exitCode = r.status === "paid" ? 0 : r.status === "recorded" ? 4 : 5;
+  } catch (e) {
+    const err = e as Error;
+    console.error(`${module}: ${err instanceof AgreementError ? "error" : "the agreement could not be read (network or RPC down)"}: ${err.message}`);
+    process.exitCode = err instanceof AgreementError || (err as NodeJS.ErrnoException).code ? 1 : 3;
+  }
+  process.exit();
+}
 for (const m of modules) {
   try {
     const a = await ptr.access(m);

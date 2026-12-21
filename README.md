@@ -122,7 +122,7 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 | Piece | State |
 |---|---|
 | Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source, checked by CI |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `paid-to-run status` CLI | done, 16 unit tests |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `paid-to-run status` and `verify` CLI | done, 22 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
@@ -179,6 +179,19 @@ curl -i -X POST http://localhost:8402/stream    # 200: paid in full
 ```
 
 Every guarded response carries `Paid-To-Run-Access` (and `Paid-To-Run-Until` when the state will change), so the vendor's front end can show the grace warning before anything is restricted. The 402 body is an RFC 9457 problem document: `module`, `state`, `agreement`, `network`, `agreementUrl` and where the answer came from (`chain`, `cache` or the offline rule).
+
+## Is the software running the one the client approved?
+
+The delivery hash also protects the client. `verifyBuild(module, sha256)` asks the agreement whether a build is the delivery recorded for that module, and whether it was paid in full; `paid-to-run verify` does it for a file. A client can check, at any time and without asking the vendor, that the system running is exactly what they reviewed and paid for, and not a version swapped in later.
+
+```bash
+cd sdk && npm ci && npm run build
+printf congress-stream-26h > /tmp/stream-delivery    # in the congress case, the "build" was this text
+node dist/cli.js verify CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream /tmp/stream-delivery
+# stream: paid (sha256 11c9b6ac…), then: the delivery recorded for milestone 0 of "stream", paid to the vendor in full
+```
+
+Exit codes: 0 paid in full, 4 recorded but not paid in full (in review, disputed, split, refunded), 5 not recorded (never delivered, or replaced by a later fix), 3 the chain wasn't reached. The agreement keeps only each milestone's latest delivery, so an earlier build that a fix replaced answers 5.
 
 ## What it does not protect
 

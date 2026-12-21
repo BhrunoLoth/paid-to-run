@@ -16,6 +16,7 @@ import {
   nativeToScVal,
   rpc,
   scValToNative,
+  type xdr,
 } from "@stellar/stellar-sdk";
 
 export type AccessState = "active" | "grace" | "readonly" | "perpetual";
@@ -29,6 +30,39 @@ export interface AccessInfo {
   source: "chain" | "cache" | "offline";
   /** When the chain last answered for this module (ms since epoch), null if never. */
   checkedAt: number | null;
+}
+
+/** One milestone as `verifyBuild` needs it. */
+export interface MilestoneRecord {
+  index: number;
+  module: string;
+  amount: bigint;
+  /** sha256 of the latest delivery, lowercase hex, null if nothing was delivered. */
+  deliverable: string | null;
+  released: boolean;
+  refunded: boolean;
+  disputed: boolean;
+  /** What the vendor was paid for this milestone. */
+  paid: bigint;
+}
+
+/** Reads `milestones()` from the chain. Injectable for tests. */
+export type MilestonesReader = () => Promise<MilestoneRecord[]>;
+
+/** Whether a build (by its sha256) is what was delivered, and accepted, under the agreement. */
+export interface BuildCheck {
+  module: string;
+  /** The hash that was checked, lowercase hex. */
+  build: string;
+  /**
+   * - `paid`: it is the delivery recorded for a milestone of this module, and that milestone was paid to the vendor in full.
+   * - `recorded`: it is the recorded delivery, but the milestone is still open (in review or disputed) or was not paid in full.
+   * - `unknown`: no milestone of this module records this build as its delivery (never delivered, or replaced by a later fix).
+   */
+  status: "paid" | "recorded" | "unknown";
+  /** The milestone that records it, null if none. */
+  index: number | null;
+  detail: string;
 }
 
 /** Reads `access(module)` from the chain. Injectable for tests. */
@@ -64,6 +98,8 @@ export interface PaidToRunOptions {
   timeoutMs?: number;
   /** Override the chain reader (tests, custom transports). */
   reader?: AccessReader;
+  /** Override how `milestones()` is read for `verifyBuild` (tests, custom transports). */
+  milestonesReader?: MilestonesReader;
   /** Clock override (tests). */
   now?: () => number;
 }
@@ -110,6 +146,7 @@ export class PaidToRun {
   readonly contractId: string;
   readonly network: "testnet" | "mainnet";
   private readonly reader: AccessReader;
+  private readonly milestonesReader: MilestonesReader;
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
   private readonly offlineMaxAgeMs: number;
@@ -126,9 +163,13 @@ export class PaidToRun {
     this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
     this.offlinePolicy = opts.offlinePolicy ?? "open";
-    this.reader =
-      opts.reader ??
-      chainReader(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase, opts.timeoutMs ?? 15_000);
+    // Built now unless a reader is injected (tests), so a bad contract ID is a constructor error, not "offline".
+    const mkView = () => chainView(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase, opts.timeoutMs ?? 15_000);
+    let view: ReturnType<typeof chainView> | undefined = opts.reader ? undefined : mkView();
+    const call = (fn: string, args: xdr.ScVal[]) =>
+      (view ??= mkView())(fn, args);
+    this.reader = opts.reader ?? (async (module) => parseAccess(await call("access", [nativeToScVal(module, { type: "symbol" })])));
+    this.milestonesReader = opts.milestonesReader ?? (async () => parseMilestones(await call("milestones", [])));
   }
 
   /** Concurrent calls for the same module share one chain read. */
@@ -164,6 +205,27 @@ export class PaidToRun {
     }
   }
 
+  /**
+   * Is this build (its sha256, hex) the delivery the agreement records for
+   * this module, and was it paid? Always asks the chain; a network failure
+   * throws instead of guessing.
+   */
+  async verifyBuild(module: string, sha256Hex: string): Promise<BuildCheck> {
+    const build = sha256Hex.trim().toLowerCase().replace(/^0x/, "");
+    if (!/^[0-9a-f]{64}$/.test(build)) throw new Error("a build hash is 64 hex characters (sha256)");
+    const mine = (await this.milestonesReader()).filter((m) => m.module === module);
+    if (!mine.length) throw new AgreementError(`ModuleNotFound (#4): the agreement has no module "${module}"`, 4);
+    const m = mine.find((x) => x.deliverable === build);
+    if (!m) {
+      return { module, build, status: "unknown", index: null, detail: `No milestone of "${module}" records this build as its delivery: it was never delivered under this agreement, or a later delivery replaced it.` };
+    }
+    if (m.released && m.paid === m.amount) {
+      return { module, build, status: "paid", index: m.index, detail: `This is the delivery recorded for milestone ${m.index} of "${module}", and it was paid to the vendor in full.` };
+    }
+    const why = m.refunded ? "the deposit went back to the client" : m.released ? "it was paid only in part" : m.disputed ? "the client disputed it and it is not settled yet" : "it is still waiting for the deposit or in review";
+    return { module, build, status: "recorded", index: m.index, detail: `This is the delivery recorded for milestone ${m.index} of "${module}", but ${why}.` };
+  }
+
   /** True when the app may create and change data in this module. Reads are always allowed. */
   async canWrite(module: string): Promise<boolean> {
     return (await this.access(module)).state !== "readonly";
@@ -191,14 +253,35 @@ export function parseAccess(native: unknown): { state: AccessState; until: numbe
   return { state, until: until === 0 ? null : until * 1000 };
 }
 
-function chainReader(contractId: string, rpcUrl: string, passphrase: string, timeoutMs: number): AccessReader {
+/** Parses `milestones()` (a Vec<Milestone>) into what `verifyBuild` needs. */
+export function parseMilestones(native: unknown): MilestoneRecord[] {
+  if (!Array.isArray(native)) throw new AgreementError("unexpected milestones() result");
+  return native.map((raw, index) => {
+    const m = raw as Record<string, unknown>;
+    const t = m.terms as Record<string, unknown>;
+    const d = m.deliverable as Uint8Array | null | undefined;
+    return {
+      index,
+      module: String(t.module),
+      amount: BigInt(t.amount as bigint),
+      deliverable: d ? Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("") : null,
+      released: Boolean(m.released),
+      refunded: Boolean(m.refunded),
+      disputed: Number(m.disputed_at ?? 0) !== 0,
+      paid: BigInt((m.paid as bigint | undefined) ?? 0n),
+    };
+  });
+}
+
+/** Simulates a read-only call. Network failures throw plain errors; contract answers throw AgreementError. */
+function chainView(contractId: string, rpcUrl: string, passphrase: string, timeoutMs: number) {
   const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
   const contract = new Contract(contractId);
   // Read-only calls are simulated, never submitted: no key and no fee needed.
   const source = new Account(Keypair.random().publicKey(), "0");
-  return async (module) => {
+  return async (fn: string, args: xdr.ScVal[]): Promise<unknown> => {
     const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: passphrase })
-      .addOperation(contract.call("access", nativeToScVal(module, { type: "symbol" })))
+      .addOperation(contract.call(fn, ...args))
       .setTimeout(30)
       .build();
     // A network failure or a hung RPC throws here and is handled by the offline rule.
@@ -220,6 +303,6 @@ function chainReader(contractId: string, rpcUrl: string, passphrase: string, tim
       throw new AgreementError(`agreement ${contractId} can't be read on this network: ${sim.error.split("\n")[0]}`);
     }
     if (!sim.result) throw new Error("simulation returned no result");
-    return parseAccess(scValToNative(sim.result.retval));
+    return scValToNative(sim.result.retval);
   };
 }
