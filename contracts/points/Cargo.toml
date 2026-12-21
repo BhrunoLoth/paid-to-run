@@ -1,0 +1,20 @@
+[package]
+name = "points"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Example: software delivered as a Soroban contract that follows a paid-to-run agreement"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+# Tests only: the real agreement contract, so the few lines this example
+# copies from its interface are checked against the real thing.
+agreement = { path = "../agreement" }
