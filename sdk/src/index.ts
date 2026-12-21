@@ -39,6 +39,7 @@ export interface MilestoneRecord {
   amount: bigint;
   /** sha256 of the latest delivery, lowercase hex, null if nothing was delivered. */
   deliverable: string | null;
+  deposited: boolean;
   released: boolean;
   refunded: boolean;
   disputed: boolean;
@@ -222,7 +223,7 @@ export class PaidToRun {
     if (m.released && m.paid === m.amount) {
       return { module, build, status: "paid", index: m.index, detail: `This is the delivery recorded for milestone ${m.index} of "${module}", and it was paid to the vendor in full.` };
     }
-    const why = m.refunded ? "the deposit went back to the client" : m.released ? "it was paid only in part" : m.disputed ? "the client disputed it and it is not settled yet" : "it is still waiting for the deposit or in review";
+    const why = m.refunded ? "the deposit went back to the client" : m.released ? "it was paid only in part" : m.disputed ? "the client disputed it and it is not settled yet" : !m.deposited ? "the client never paid for it" : "the client is still reviewing it";
     return { module, build, status: "recorded", index: m.index, detail: `This is the delivery recorded for milestone ${m.index} of "${module}", but ${why}.` };
   }
 
@@ -265,6 +266,7 @@ export function parseMilestones(native: unknown): MilestoneRecord[] {
       module: String(t.module),
       amount: BigInt(t.amount as bigint),
       deliverable: d ? Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("") : null,
+      deposited: Number(m.deposited_at ?? 0) !== 0,
       released: Boolean(m.released),
       refunded: Boolean(m.refunded),
       disputed: Number(m.disputed_at ?? 0) !== 0,

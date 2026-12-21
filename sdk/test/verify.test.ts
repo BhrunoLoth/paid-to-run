@@ -8,10 +8,10 @@ const STREAM = sha("congress-stream-26h");
 const SUPPORT = sha("congress-speaker-support");
 
 const rec = (o: Partial<MilestoneRecord>): MilestoneRecord => ({
-  index: 0, module: "stream", amount: 400n, deliverable: null, released: false, refunded: false, disputed: false, paid: 0n, ...o,
+  index: 0, module: "stream", amount: 400n, deliverable: null, deposited: false, released: false, refunded: false, disputed: false, paid: 0n, ...o,
 });
 const congress = [
-  rec({ index: 0, module: "stream", deliverable: STREAM, released: true, paid: 400n }),
+  rec({ index: 0, module: "stream", deliverable: STREAM, deposited: true, released: true, paid: 400n }),
   rec({ index: 1, module: "support", amount: 300n, deliverable: SUPPORT }),
 ];
 const ptr = (ms: MilestoneRecord[]) =>
@@ -26,7 +26,7 @@ test("the delivered build, paid in full: paid", async () => {
 test("the delivered build, never paid: recorded, and says why", async () => {
   const r = await ptr(congress).verifyBuild("support", SUPPORT.toUpperCase());
   assert.deepEqual([r.status, r.index, r.build], ["recorded", 1, SUPPORT]);
-  assert.match(r.detail, /waiting for the deposit or in review/);
+  assert.match(r.detail, /never paid for it/);
 });
 
 test("any other build: unknown", async () => {
@@ -41,6 +41,7 @@ test("disputed, split, refunded: recorded, not paid", async () => {
   assert.match((await ptr([rec({ deliverable: h, disputed: true })]).verifyBuild("stream", h)).detail, /disputed/);
   assert.match((await ptr([rec({ deliverable: h, released: true, paid: 200n })]).verifyBuild("stream", h)).detail, /only in part/);
   assert.match((await ptr([rec({ deliverable: h, refunded: true })]).verifyBuild("stream", h)).detail, /back to the client/);
+  assert.match((await ptr([rec({ deliverable: h, deposited: true })]).verifyBuild("stream", h)).detail, /still reviewing/);
 });
 
 test("bad input and unknown modules are errors, not answers", async () => {
@@ -61,6 +62,6 @@ test("parses milestones() as the SDK's scValToNative gives it", () => {
       disputed_at: 9n, released: false, refunded: false, paid: 0n, split_by_timeout: false, mediated: false,
     },
   ]);
-  assert.deepEqual(ms[0], { index: 0, module: "stream", amount: 400n, deliverable: STREAM, released: true, refunded: false, disputed: false, paid: 400n });
+  assert.deepEqual(ms[0], { index: 0, module: "stream", amount: 400n, deliverable: STREAM, deposited: true, released: true, refunded: false, disputed: false, paid: 400n });
   assert.deepEqual([ms[1].deliverable, ms[1].disputed], [null, true]);
 });
