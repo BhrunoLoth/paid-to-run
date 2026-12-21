@@ -22,6 +22,11 @@ for (const m of modules) {
     const a = await ptr.access(m);
     const until = a.until ? ` until ${new Date(a.until).toISOString()}` : "";
     console.log(`${m}: ${a.state}${until} (${a.source})`);
+    // A status check must not look like an answer when the chain wasn't read.
+    if (a.source === "offline") {
+      console.error(`${m}: the agreement could not be read (network or RPC down); this is the offline rule, not the chain's answer`);
+      process.exitCode = 3;
+    }
   } catch (e) {
     console.log(`${m}: error ${(e as Error).message}`);
     process.exitCode = 1;

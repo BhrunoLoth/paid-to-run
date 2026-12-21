@@ -25,7 +25,7 @@ A starting point for the master agreement a software house and its business clie
 - **No decision:** if no agreement or decision is recorded within `[30 days without a mediator / 60 days with a mediator]` of the dispute, the deposit is split in equal parts, as executed by the Agreement.
 
 **X.6 Software access.** The delivered software consults the Agreement for each module:
-- An unpaid module enters a grace period of `[N days]` after its due date, and then read-only mode. Paying restores normal use immediately.
+- An unpaid module enters a grace period of `[N days]` after its due date, and then read-only mode. Paying the overdue milestone restores normal use immediately.
 - A milestone split by timeout keeps its module read-only.
 - Read-only mode **never** deletes, encrypts or withholds the Client's data. Reading and exporting always work.
 - Only the overdue module is restricted. Work the Vendor delivered after its own deadline never restricts the Client.
@@ -61,7 +61,7 @@ A starting point for the master agreement a software house and its business clie
 - **Sem decisão:** se nenhum acordo ou decisão for registrado em `[30 dias sem mediador / 60 dias com mediador]` contados da contestação, o depósito é dividido em partes iguais, conforme executado pelo Acordo.
 
 **X.6 Acesso ao software.** O software entregue consulta o Acordo para cada módulo:
-- O módulo não pago entra em carência de `[N dias]` após o vencimento e, depois, em modo somente leitura. O pagamento restabelece o uso normal imediatamente.
+- O módulo não pago entra em carência de `[N dias]` após o vencimento e, depois, em modo somente leitura. O pagamento da etapa em atraso restabelece o uso normal imediatamente.
 - A etapa dividida por decurso de prazo mantém seu módulo em somente leitura.
 - O modo somente leitura **nunca** apaga, criptografa ou retém os dados da CONTRATANTE. Consulta e exportação funcionam sempre (LGPD, art. 18).
 - Só o módulo em atraso é restringido. Entrega feita pela CONTRATADA depois do próprio prazo nunca restringe a CONTRATANTE.

@@ -17,7 +17,7 @@
 | Delivered late, or nothing delivered by the deadline | `Active`: only work delivered on time can restrict |
 | Every milestone of the module paid to the vendor in full | `Perpetual`: this agreement can never restrict the module again |
 
-> **Status:** work in progress for Stellar Hacks: Full Orbit (December 2026). The table under [Status](#status) says what is done, what is simulated and what is not protected, and it is kept true.
+> **Status:** built for Stellar Hacks: Full Orbit (December 2026), running on Stellar testnet. The table under [Status](#status) says what is done, what is only checked in simulation and what is not protected, and it is kept true.
 
 How one milestone moves:
 
@@ -146,7 +146,7 @@ Not legal advice. The design follows a preliminary review. A clause template for
 - A grace period and a warning come before any restriction, and only the overdue module is restricted.
 - Data is never deleted, encrypted or withheld: reading and export always work (LGPD art. 18, GDPR arts. 15 and 20).
 - No personal data on chain: only addresses, amounts, dates and hashes.
-- Paying restores access, and a module paid in full becomes perpetual.
+- Paying an overdue milestone restores access, and a module paid in full becomes perpetual. A milestone split in half after an unresolved dispute can't be paid any more, so its module stays read-only.
 - A mediator, when named, is identified in the master agreement with their fee and the evidence they will look at; their on-chain ruling carries out that clause.
 - In a Brazilian domestic contract, the price is set in BRL and USDC is the means of payment.
 

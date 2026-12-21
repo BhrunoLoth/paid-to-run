@@ -12,9 +12,8 @@ export const NETWORK = {
 /**
  * sha256 of the agreement contract WASM already uploaded to testnet
  * (deployments/*.json → "wasm_sha256"). New demo agreements are instances of it.
- *
- * TODO: replace after the next redeploy (scripts/deploy-testnet.sh prints it as
- * "wasm sha256 ..." and writes it to deployments/testnet.json).
+ * After a redeploy, copy the new hash here (scripts/deploy-testnet.sh prints it
+ * as "wasm sha256 ..." and writes it to deployments/testnet.json).
  */
 export const AGREEMENT_WASM_HASH = "189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5";
 

@@ -87,5 +87,5 @@ NODE_PATH=$(npm root -g) node scripts/walkthrough.mjs http://localhost:4173/ sho
 ## Not done yet
 
 - Signing with a wallet (Stellar Wallets Kit) instead of demo keys.
-- `AGREEMENT_WASM_HASH` still names the WASM on testnet today, built before the mediator. Its constructor takes four arguments, so **New demo agreement fails on testnet until the mediator WASM is uploaded and the hash updated** (`scripts/deploy-testnet.sh`). Agreements on the older WASM (the congress case) still read fine and show "No mediator"; accepting one that isn't accepted yet would fail, since the demo now restates a mediator.
+- `AGREEMENT_WASM_HASH` names the agreement WASM uploaded to testnet (the current one, with the mediator). After a redeploy, update it from `deployments/testnet.json`.
 - The timeouts, the tab lock, setup resume and the SDK reads were checked in mock mode and with the network blocked or faked; run a testnet pass before a recording.

@@ -13,7 +13,7 @@ cd sdk && npm ci && npm run build
 node dist/cli.js status $(node -p "require('../deployments/testnet-congress.json').agreement") stream support --network testnet
 ```
 
-Expected: `stream: perpetual (chain)` (paid in full) and `support: readonly (chain)` (delivered, never paid).
+Expected: `stream: perpetual (chain)` (paid in full) and `support: readonly (chain)` (delivered, never paid). If the line ends in `(offline)` and the command exits with code 3, testnet RPC wasn't reachable: the state shown is the SDK's offline rule, not the chain's answer.
 
 ## Full path: about 11 minutes, most of it compiling Rust the first time
 
