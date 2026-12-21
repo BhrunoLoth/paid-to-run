@@ -137,6 +137,17 @@ await shot("07-grace");
 await clock(200);
 expect((await accessOf("inventory")) === "ReadOnly", "inventory ReadOnly after grace");
 await expectGuide("Read-only: nothing is deleted. Now pay it", "deposit:0", "read-only: pay inventory");
+{
+  // The tour scrolls the client pane itself: the button it rings must be on screen at 1440x900.
+  await page.waitForTimeout(1200);
+  const r = await page.evaluate(() => {
+    const b = document.querySelector(".guide-target")?.getBoundingClientRect();
+    const p = document.querySelector(".guide-target")?.closest(".pane")?.getBoundingClientRect();
+    const m = document.querySelector("#mod-inventory")?.getBoundingClientRect();
+    return b && p && m ? { bt: b.top, bb: b.bottom, pt: p.top, pb: p.bottom, mt: m.top } : null;
+  });
+  expect(!!r && r.bt >= r.pt && r.bb <= r.pb, `the ringed Deposit button is inside the visible pane at 1440x900 (${JSON.stringify(r)})`);
+}
 const add = page.locator('[data-erp="add-item"]');
 expect(await add.isDisabled(), "add item disabled when read-only");
 expect((await add.getAttribute("title")) === "Locked until paid" && (await add.getAttribute("aria-label")) === "Locked until paid", "disabled Add item says 'Locked until paid'");

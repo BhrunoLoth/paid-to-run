@@ -182,9 +182,34 @@ function renderGuide(): void {
     // Waiting for grace, read-only and the payment: show the module changing, not just the next button.
     const mod = ["wait", "grace", "pay-inventory"].includes(step.id) ? document.querySelector<HTMLElement>("#mod-inventory") : null;
     if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
-    else if (mod) mod.scrollIntoView({ block: "start", behavior: "smooth" });
+    else if (mod) showBoth(mod, target);
     else target?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
+}
+
+/**
+ * Scroll the pane so `top` starts near its top edge, unless that would leave
+ * `button` below the visible area (a tall read-only card on a 900 px screen):
+ * then the button wins and sits just above the bottom edge.
+ */
+function showBoth(top: HTMLElement, button: HTMLElement | null): void {
+  const pane = top.closest<HTMLElement>(".pane");
+  if (!pane || pane.scrollHeight <= pane.clientHeight) {
+    top.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (button) setTimeout(() => button.scrollIntoView({ block: "nearest", behavior: "smooth" }), 450);
+    return;
+  }
+  const box = pane.getBoundingClientRect();
+  const margin = 12;
+  // .mod keeps a scroll-margin for the pane's sticky header; honour it here too.
+  const headroom = parseFloat(getComputedStyle(top).scrollMarginTop) || margin;
+  let want = pane.scrollTop + top.getBoundingClientRect().top - box.top - headroom;
+  if (button && pane.contains(button)) {
+    const b = button.getBoundingClientRect();
+    const bottom = pane.scrollTop + b.bottom - box.top + margin;
+    if (bottom - want > pane.clientHeight) want = bottom - pane.clientHeight;
+  }
+  pane.scrollTo({ top: Math.max(0, want), behavior: "smooth" });
 }
 
 function setGuideHidden(hidden: boolean): void {
