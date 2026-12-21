@@ -36,8 +36,10 @@ jobs:
       # the WASM with this sha256: the hash both testnet agreements run. Anyone can
       # check it: gh attestation verify agreement.wasm --repo <owner>/paid-to-run
       # Only on main of the public repository (attestations need a public repo).
-      - uses: actions/attest-build-provenance@v2
+      # If GitHub's attestation service fails, the build above still counts.
+      - uses: actions/attest@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        continue-on-error: true
         with:
           subject-path: target/wasm32v1-none/release/agreement.wasm
       - uses: actions/upload-artifact@v4
