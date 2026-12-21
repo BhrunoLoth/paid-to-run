@@ -1,6 +1,6 @@
 /** HTML for each part of the page. Pure functions of the current view state. */
 import { writable } from "./access";
-import { ASSET_CODE, disputePeriod } from "./config";
+import { ASSET_CODE, DEMO_DUE, DEMO_GRACE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
@@ -488,7 +488,7 @@ function billing(v: ViewState): string {
             hasMed ? `<code title="${s.parties.mediator}">${short(s.parties.mediator!, 4, 4)}</code>, who decides a dispute` : "none"
           }), so a different deal can't be signed by mistake.</p>${
             expired
-              ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The vendor can extend the due date, or start a new demo agreement.</p>`
+              ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The demo's clocks are short on purpose. The vendor can extend the due date, or propose the same terms again.</p><div class="bill-acts"><button class="btn primary" data-act="repropose">Propose the terms again</button></div>`
               : ""
           }<div class="bill-acts">${btn(v, "accept", "Accept terms", { role: "client", kind: "primary" })}<span class="signs-as">signs as Client</span></div></div>`
     }
@@ -559,7 +559,7 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <p class="fine">${
       mock
         ? "Mock chain: the contract's rules run in this page, with a clock you can speed up. Nothing touches the network."
-        : `Creates four keys in this browser's localStorage (vendor, client, token issuer, and a neutral mediator named in the terms). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in 3 min with 3 min of grace; reports 400 ${ASSET_CODE} due in 7 days.`
+        : `Creates four keys in this browser's localStorage (vendor, client, token issuer, and a neutral mediator named in the terms). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in ${fmtDuration(DEMO_DUE)} with ${fmtDuration(DEMO_GRACE)} of grace, short on purpose so you can watch it; reports 400 ${ASSET_CODE} due in 7 days.`
     }</p>
   </div>`;
 }

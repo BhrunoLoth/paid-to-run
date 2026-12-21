@@ -130,11 +130,11 @@ expect((await page.evaluate(() => window.__ptr.snap().access.reports.source)) ==
 expect((await accessOf("inventory")) === "Active", "inventory Active before due");
 await expectGuide("Reports is yours for good. Now don't pay Inventory", "#mod-inventory", "after approval, leave Inventory unpaid");
 await shot("06-perpetual");
-await clock(200);
+await clock(100);
 expect((await accessOf("inventory")) === "Grace", "inventory Grace after due");
 await expectGuide("Grace: it still works, with a warning", "#mod-inventory", "grace explained");
 await shot("07-grace");
-await clock(200);
+await clock(100);
 expect((await accessOf("inventory")) === "ReadOnly", "inventory ReadOnly after grace");
 await expectGuide("Read-only: nothing is deleted. Now pay it", "deposit:0", "read-only: pay inventory");
 {
@@ -314,9 +314,33 @@ await shot("23-no-mediator-30d");
 await newAgreement();
 await clock(400); // past the inventory due date and its grace, before accepting
 expect(await page.locator(".accept .bad", { hasText: "These terms expired" }).isVisible(), "expired terms are flagged before accepting");
+await expectGuide("These terms ran out before the client accepted", "repropose:", "expired terms: the tour points at Propose the terms again");
 await click('[data-act="accept"]');
 await idle();
 expect(/These terms expired/.test(await firstLog()), "accept after due + grace fails with TermsExpired");
+// Propose again: a fresh agreement, with no question asked.
+const expiredId = await page.evaluate(() => window.__ptr.snap().contractId);
+await click('[data-act="repropose"]');
+await page.waitForFunction((old) => window.__ptr.snap() && window.__ptr.snap().contractId !== old && !window.__ptr.snap().accepted && !document.querySelector("#overlay:not([hidden])"), expiredId, { timeout: 15000 });
+await expectGuide("The client accepts the terms", "accept:", "after proposing again, the tour is back at Accept terms");
+// Silence pays: delivered, deposited, nobody disputes inside the 90 s review window.
+await click('[data-act="accept"]');
+await idle();
+await click('[data-act="deposit"][data-index="1"]');
+await idle();
+await deliver(1);
+await click('[data-act="approve"][data-index="1"]');
+await dlgSubmit();
+await clock(160);
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+await deliver(0);
+await expectGuide("The client disputes the delivery", "dispute:0", "inside the review window the tour asks for the dispute");
+await clock(100);
+await expectGuide("The review window ended in silence", "release:0", "after the review window the tour points at Release payment");
+await click('[data-act="release"][data-index="0"]');
+await idle();
+await expectGuide("That's the whole deal", null, "a silent release ends the tour");
 await newAgreement();
 await click('[data-act="accept"]');
 await idle();

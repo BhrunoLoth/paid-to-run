@@ -38,10 +38,20 @@ export interface TermsInput {
   review: number; // seconds
 }
 
-/** The live-demo terms: inventory goes to grace in 3 min and read-only in 6. */
+/**
+ * The demo's own clocks for inventory, in seconds. They are real terms written
+ * to the chain, only short: the contract sets no minimum for a due date or a
+ * grace period (a review window is at least 60 s). The client has to accept
+ * before due + grace, or the contract refuses the terms (`TermsExpired`).
+ */
+export const DEMO_DUE = 90;
+export const DEMO_GRACE = MIN;
+export const DEMO_REVIEW = 90;
+
+/** The live-demo terms: inventory goes to grace 90 s after setup and read-only a minute later. */
 export function demoTerms(nowSecs: number): TermsInput[] {
   return [
-    { module: "inventory", amount: 300n * UNIT, due: nowSecs + 3 * MIN, grace: 3 * MIN, deliverBy: nowSecs + 2 * DAY, review: 2 * MIN },
+    { module: "inventory", amount: 300n * UNIT, due: nowSecs + DEMO_DUE, grace: DEMO_GRACE, deliverBy: nowSecs + 2 * DAY, review: DEMO_REVIEW },
     { module: "reports", amount: 400n * UNIT, due: nowSecs + 7 * DAY, grace: 3 * DAY, deliverBy: nowSecs + 10 * DAY, review: 2 * DAY },
   ];
 }

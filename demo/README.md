@@ -42,10 +42,10 @@ Terms (amounts in 7-decimal base units, so 300 PTRUSD = `3000000000`):
 
 | module | amount | due | grace | deliver by | review |
 |---|---|---|---|---|---|
-| inventory | 300 | now + 3 min | 3 min | now + 2 days | 2 min |
+| inventory | 300 | now + 90 s | 60 s | now + 2 days | 90 s |
 | reports | 400 | now + 7 days | 3 days | now + 10 days | 2 days |
 
-The client hasn't accepted yet when setup ends: **Accept terms** is the first click of the demo. Accepting restates the token, the total and the mediator (`accept(token, total, mediator)`), so terms with a different mediator can't be signed by mistake (`TermsMismatch`). Accept within 6 minutes: after inventory's due date and grace the contract refuses the terms (`TermsExpired`), and the page says so. Leave inventory unpaid and it goes to `Grace` 3 minutes after setup and to `ReadOnly` 3 minutes later.
+The client hasn't accepted yet when setup ends: **Accept terms** is the first click of the demo. Accepting restates the token, the total and the mediator (`accept(token, total, mediator)`), so terms with a different mediator can't be signed by mistake (`TermsMismatch`). Inventory's clocks are real terms on chain, only short, so the whole tour takes about 4 minutes on testnet (the contract sets no minimum for a due date or a grace period; `scripts/deploy-testnet.sh` keeps 3 minutes each for a deal driven from the command line). Accept within 2 minutes 30 seconds: after inventory's due date and grace the contract refuses the terms (`TermsExpired`), the page says so and offers **Propose the terms again**. Leave inventory unpaid and it goes to `Grace` 90 seconds after setup and to `ReadOnly` a minute later.
 
 A setup that fails part-way (friendbot busy, network down) keeps what it did and resumes from the failed step on **Retry setup** (or **Resume setup** after a reload). It never does a step twice: the hash of each transaction is saved before it is sent and looked up on retry, the mint is skipped if the client already has its trustline, and the deploy reuses its salt, so a retry finds the agreement a lost confirmation left behind instead of deploying an orphan. A setup left part-way by an older version of this page (three keys, no mediator) keeps its keys, adds a mediator key and funds it on **Resume setup**.
 

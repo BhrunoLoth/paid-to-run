@@ -782,6 +782,10 @@ function onAct(act: string, index: number): void {
     case "setup":
       confirmNewAgreement();
       return;
+    case "repropose":
+      // The terms ran out before the client accepted: that agreement can't be used, so no question to ask.
+      void runSetup();
+      return;
     case "open":
       openDialog();
       return;

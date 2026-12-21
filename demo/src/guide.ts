@@ -7,6 +7,7 @@
  */
 import { ASSET_CODE } from "./config";
 import { esc, fmtAmount } from "./format";
+import { reviewEnds } from "./status";
 import type { Milestone, Snapshot } from "./types";
 
 export interface GuideStep {
@@ -65,6 +66,17 @@ export function guideStep(g: GuideInput): GuideStep | null {
   const hasMed = !!s.parties.mediator;
 
   if (!s.accepted) {
+    // The contract refuses terms whose due date and grace have already passed.
+    if (s.milestones.some((m) => m.terms.due + m.terms.grace < g.now)) {
+      return {
+        id: "expired",
+        n: 2,
+        title: "These terms ran out before the client accepted",
+        body: "The demo's clocks are short on purpose, and a due date with its grace has already passed. The contract refuses such terms (<code>TermsExpired</code>), so nobody can be made to sign a deal that starts overdue. Let the vendor propose them again.",
+        target: `#client ${act("repropose")}`,
+        hint: `Click <b>Propose the terms again</b> in the client's agreement card${g.mock ? "" : ": about 20 seconds"}.`,
+      };
+    }
     return {
       id: "accept",
       n: 2,
@@ -74,7 +86,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
       }. First the seal checks that the contract runs the published paid-to-run code, then the terms are listed in plain words. After this, nobody can change them, not even the vendor.`,
       target: `#client ${act("accept")}`,
       // The due dates are fixed at deployment, so the demo's short clocks already run while the client reads.
-      hint: `Click <b>Accept terms</b> in the client's agreement card. The demo's timers are short and already running: Inventory is due in ${cd(inv.terms.due)}.`,
+      hint: `Click <b>Accept terms</b> in the client's agreement card. The demo's timers are short and already running: Inventory is due in ${cd(inv.terms.due)}, and the terms can be accepted for ${cd(inv.terms.due + inv.terms.grace)}.`,
     };
   }
 
@@ -159,12 +171,23 @@ export function guideStep(g: GuideInput): GuideStep | null {
       };
     }
     if (!inv.disputedAt) {
+      // Nobody disputed inside the review window: silence pays the vendor.
+      if (g.now >= reviewEnds(inv)) {
+        return {
+          id: "silence",
+          n: 10,
+          title: "The review window ended in silence",
+          body: `Nobody disputed the delivery in time, so the ${amt(inv)} are the vendor's: a client who goes quiet can't hold the payment. Anyone can send the release.`,
+          target: act("release", INV),
+          hint: "Click <b>Release payment</b> in the vendor's inventory milestone.",
+        };
+      }
       return {
         id: "dispute",
         n: 10,
         title: "The client disputes the delivery",
         body: `A dispute inside the review window stops silence from paying the vendor.${
-          g.mock ? "" : " This milestone's window is only 2 minutes long in the demo, so do it now."
+          g.mock ? "" : ` This milestone's window is short in the demo, ${cd(reviewEnds(inv))} left, so do it now.`
         } The money stays in the contract until someone settles it.`,
         target: `#client ${act("dispute", INV)}`,
         hint: "Click <b>Dispute</b> in the client's agreement card.",
