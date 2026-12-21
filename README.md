@@ -16,13 +16,14 @@
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
 - **Or let an API answer it:** a write to `support` gets [HTTP 402 Payment Required](#http-402-payment-required) naming the agreement; a read still gets 200.
+- **Check a contract before signing, or get its statement:** `paid-to-run inspect` says whether an address runs the audited code and spells out its terms; `paid-to-run statement --lang pt` prints a receipt or a payment notice ([how](#before-signing-and-after-inspect-and-statement)).
 - **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
 
 How it works:
 
 - **The vendor's software asks the contract** what it may do with each module. An unpaid module falls to read-only after a grace period. Data is never deleted, and reading and exporting always work. Once every milestone of a module is paid, it is `Perpetual`: the agreement can never restrict it again.
 - **The client's money waits in the contract**, not in the vendor's account. The vendor gets it when the client approves the exact delivery they reviewed (named by its hash), or when the review window ends without a dispute. If nothing is delivered by the deadline, the client takes it back. A dispute goes to the **mediator** both sides named in the terms, if any (an accountant, an association, an arbitration chamber), who can split the deposit any way. It can't drag on: without a deal or a ruling, the deposit is split in half after 30 days (60 with a mediator) and the module stays read-only.
-- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
+- **The terms can't change after the client signs.** The contract has no function that replaces its own code, so not even the vendor can rewrite it. Before signing, the client's screen checks that the address runs this audited build. Anyone can rebuild the source and get the exact bytes running on testnet ([how](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes)). Everything is recorded on chain: terms, deliveries (as hashes), deposits, disputes, releases, refunds.
 
 | Milestone | Module access |
 |---|---|
@@ -63,6 +64,20 @@ It isn't just us:
 - Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
 
 Payment platforms move money. Escrow services hold it. Neither tells the software what was paid for, and neither protects the client from a vendor who controls the software. paid-to-run puts both in one contract that both sides can read.
+
+## The idea is from 1997. The care is new.
+
+In 1997 Nick Szabo, who coined the term "smart contract", described a car bought on credit: if the payments stop, control of the car goes back to the bank, and once the loan is paid the lien is removed for good. He also warned that "it would be rude to revoke operation of the car while it's doing 75 down the freeway" ([Smart Contracts: Formalizing and Securing Relationships on Public Networks](https://firstmonday.org/ojs/index.php/fm/article/download/548/469?inline=1), First Monday, 1997).
+
+The blunt versions of that idea exist, and show what goes wrong:
+
+- About two million US cars had starter-interrupt devices by 2014, in about a quarter of subprime auto loans. One driver said hers shut down on the freeway ([CNBC, 2014](https://www.cnbc.com/2014/09/25/miss-a-payment-good-luck-moving-that-car.html)).
+- In a CGAP survey, 63% wanted pay-as-you-go solar. Once the remote lockout was explained, 40% did ([CGAP, 2018](https://cgap.org/node/3144)).
+- A switch one side hides in the code ends in court: in 2025 a US developer was sentenced to four years in prison for code that locked his employer's users out ([US Department of Justice](https://www.justice.gov/opa/pr/chinese-national-who-deployed-kill-switch-code-employers-network-sentenced-four-years-prison)).
+
+paid-to-run is the careful version. Both sides sign the rule in the open, before any work starts. Nothing stops "at 75": an unpaid module gets a grace period, then turns read-only, and reading and exporting data always work. Only the overdue module is affected. A module paid in full is the client's for good, which is Szabo's lien removed, provably.
+
+It also works both ways. The economist Oliver Williamson showed that deals hold when each side gives the other a hostage ("Credible Commitments: Using Hostages to Support Exchange", American Economic Review, 1983). Here the client's hostage is the deposit, held by the contract. The vendor's hostage is its leverage: work delivered late restricts nothing, and a client who contests a delivery isn't locked out while it's decided.
 
 ## What each side gets
 
@@ -122,11 +137,11 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 | Piece | State |
 |---|---|
 | Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source, checked by CI |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `paid-to-run status` and `verify` CLI | done, 22 unit tests |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 35 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
-| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (92 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (112 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
 
 ## How to run
@@ -192,6 +207,27 @@ node dist/cli.js verify CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ
 ```
 
 Exit codes: 0 paid in full, 4 recorded but not paid in full (in review, disputed, split, refunded), 5 not recorded (never delivered, or replaced by a later fix), 3 the chain wasn't reached. The agreement keeps only each milestone's latest delivery, so an earlier build that a fix replaced answers 5.
+
+## Before signing, and after: inspect and statement
+
+A client asked to sign an agreement should know it is the real thing. `checkCode()` reads the code hash from the contract's ledger entry and compares it with the audited build (`189efe73…`, the one this source rebuilds to). It is genuine only if the hash is fixed and matches. Code that follows another contract's reference (CAP-85) is never called genuine, even when it runs the same build today, because whoever controls that reference can swap it. The web demo shows this check as a seal on the client's accept card, followed by the terms in plain words.
+
+```bash
+cd sdk && npm ci && npm run build
+node dist/cli.js inspect CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ
+# GENUINE: CBSH4FYE… (Stellar testnet), then the parties, the mediator and each milestone in plain words
+```
+
+Exit codes: 0 genuine, 6 not the audited code, 3 the chain wasn't reached, 1 not an agreement.
+
+After signing, `statement()` turns the agreement's state into a text either side can paste into an e-mail: a receipt when everything was paid, a payment notice for what is overdue, and where each open milestone stands, with a link anyone can check. In English or Portuguese:
+
+```bash
+node dist/cli.js statement CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ --lang pt
+# AVISO DE PAGAMENTO: 3,00 PTRUSD em atraso. … Etapa 0 · stream: paga integralmente. Etapa 1 · support: em atraso, somente leitura
+```
+
+Exit codes: 0 nothing overdue, 7 something is overdue, 3 the chain wasn't reached, 1 not an agreement. In the real case, the notice that took us a month to put together is one command. A statement is a reading of the on-chain record, not a legal document by itself; the [clause template](docs/clause-template.md) is what ties that record to the services contract.
 
 ## What it does not protect
 

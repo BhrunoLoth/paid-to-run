@@ -36,6 +36,17 @@ node dist/cli.js verify $(node -p "require('../deployments/testnet-congress.json
 node dist/cli.js verify $(node -p "require('../deployments/testnet-congress.json').agreement") stream /tmp/other               # unknown, exit 5
 ```
 
+## Before signing, and after: inspect and statement
+
+```bash
+cd sdk
+node dist/cli.js inspect $(node -p "require('../deployments/testnet-congress.json').agreement")                  # GENUINE, exit 0
+node dist/cli.js inspect $(node -p "require('../deployments/testnet-congress.json').token")                      # NOT THE AUDITED CODE (a token), exit 6
+node dist/cli.js statement $(node -p "require('../deployments/testnet-congress.json').agreement") --lang pt      # notice for support, exit 7
+```
+
+Expected: `inspect` starts with `GENUINE` and the code hash `189efe73…`, then the parties and each milestone in plain words. `statement` prints a payment notice for `support` (3,00 PTRUSD overdue, read-only) and `stream` paid in full. Exit codes: `inspect` 0 genuine, 6 not the audited code; `statement` 0 nothing overdue, 7 something overdue; both 3 when testnet RPC wasn't reached and 1 for an address that isn't an agreement.
+
 ## Check that testnet runs this source: about 3 minutes
 
 The deployed contract can be rebuilt byte for byte. With Stellar CLI 30.1.0 and the Rust version pinned in `rust-toolchain.toml`:
@@ -56,7 +67,7 @@ Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d5
 3. `stellar contract build`
 4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
 5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)
-6. `cd sdk && npm ci && npm test` (expected: 22 tests pass)
+6. `cd sdk && npm ci && npm test` (expected: 35 tests pass)
 7. `node dist/cli.js status <agreement from step 5> stream support --network testnet` (expected: `stream: perpetual`, `support: readonly`)
 
 The scripts write under `deployments/local/` (ignored by git). `RECORD=1` writes the versioned files in `deployments/` instead; that is how the agreements linked from the README were recorded.
