@@ -43,11 +43,9 @@ await page.exposeFunction("__ptrWalletSign", (xdr, passphrase) => {
   const tx = TransactionBuilder.fromXDR(xdr, passphrase);
   const ops = tx.operations.map((o) => {
     if (o.type !== "invokeHostFunction") return o.type;
-    try {
-      return o.func.invokeContract().functionName().toString();
-    } catch {
-      return o.type; // a deploy, not a contract call
-    }
+    // After fromXDR the call is a plain object: the name is a property.
+    const name = o.func?.invokeContract?.functionName;
+    return name ? String(name) : o.type; // no name: a deploy, not a contract call
   });
   signed.push({ source: tx.source, ops });
   console.log(`[${secs()} s] wallet signs: ${ops.join(", ")} (source ${tx.source.slice(0, 4)}…${tx.source.slice(-4)})`);
