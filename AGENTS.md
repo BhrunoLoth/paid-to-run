@@ -15,6 +15,17 @@ node dist/cli.js status $(node -p "require('../deployments/testnet-congress.json
 
 Expected: `stream: perpetual (chain)` (paid in full) and `support: readonly (chain)` (delivered, never paid). If the line ends in `(offline)` and the command exits with code 3, testnet RPC wasn't reachable: the state shown is the SDK's offline rule, not the chain's answer.
 
+## HTTP 402 on the same agreement: about 30 seconds after the fast path
+
+```bash
+cd sdk && node examples/http-402.mjs $(node -p "require('../deployments/testnet-congress.json').agreement") &
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8402/support   # 402
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8402/support           # 200
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8402/stream    # 200
+```
+
+The example uses the closed offline rule (software the vendor hosts): if testnet RPC can't be reached it answers 402 to every write, and the body says `"source":"offline"`.
+
 ## Check that testnet runs this source: about 3 minutes
 
 The deployed contract can be rebuilt byte for byte. With Stellar CLI 30.1.0 and the Rust version pinned in `rust-toolchain.toml`:
@@ -35,7 +46,7 @@ Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d5
 3. `stellar contract build`
 4. `./scripts/deploy-testnet.sh` (creates local identities `ptr-vendor`, `ptr-client`, `ptr-issuer`, a demo token and one agreement; writes `deployments/local/testnet.json`)
 5. `./scripts/congress-case.sh` (about 3 minutes; replays the real case; writes `deployments/local/testnet-congress.json`; expected at the end: `stream` Perpetual, `support` ReadOnly)
-6. `cd sdk && npm ci && npm test` (expected: 9 tests pass)
+6. `cd sdk && npm ci && npm test` (expected: 16 tests pass)
 7. `node dist/cli.js status <agreement from step 5> stream support --network testnet` (expected: `stream: perpetual`, `support: readonly`)
 
 The scripts write under `deployments/local/` (ignored by git). `RECORD=1` writes the versioned files in `deployments/` instead; that is how the agreements linked from the README were recorded.

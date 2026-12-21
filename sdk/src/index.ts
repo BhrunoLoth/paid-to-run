@@ -106,6 +106,9 @@ export const ERROR_CODES: Record<number, string> = {
 };
 
 export class PaidToRun {
+  /** The agreement this instance asks. */
+  readonly contractId: string;
+  readonly network: "testnet" | "mainnet";
   private readonly reader: AccessReader;
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
@@ -117,6 +120,8 @@ export class PaidToRun {
   constructor(opts: PaidToRunOptions) {
     const net = DEFAULTS[opts.network ?? "testnet"];
     if (!net) throw new Error(`unknown network "${opts.network}": use testnet or mainnet`);
+    this.contractId = opts.contractId;
+    this.network = opts.network ?? "testnet";
     this.now = opts.now ?? Date.now;
     this.cacheTtlMs = opts.cacheTtlMs ?? 60_000;
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;

@@ -15,6 +15,7 @@
   cd sdk && npm ci && npm run build
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
+- **Or let an API answer it:** a write to `support` gets [HTTP 402 Payment Required](#http-402-payment-required) naming the agreement; a read still gets 200.
 - **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
 
 How it works:
@@ -121,7 +122,7 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 | Piece | State |
 |---|---|
 | Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 63 unit tests; four AI-assisted adversarial reviews (the optional mediator came after them and is covered by its own tests), every finding mapped to a test in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source, checked by CI |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, `paid-to-run status` CLI | done, 9 unit tests |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `paid-to-run status` CLI | done, 16 unit tests |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
@@ -154,6 +155,30 @@ if (!(await ptr.canWrite("inventory"))) showReadOnlyBanner(); // reads and expor
 ```
 
 Offline policy: the SDK keeps the last chain answer for 72 hours when the network is down. After that, `"open"` (default, for software on the client's machines) reports `grace`, a warning, and never locks anyone out over a network problem. `"closed"` (for software the vendor hosts) reports `readonly`.
+
+## HTTP 402 Payment Required
+
+HTTP has had a status code for "Payment Required" since 1997, reserved and almost never used. In software the vendor hosts, paid-to-run gives it a meaning backed by a signed agreement: put one middleware in front of a module's routes, and a write to a module whose milestone is unpaid past its grace period gets `402` with the agreement to pay. Reads always pass, so viewing and exporting never depend on payment.
+
+```ts
+import { requireModule, guardFetch } from "paid-to-run-sdk/http";
+app.use("/api/inventory", requireModule(ptr, "inventory"));            // Express, Connect, node:http
+
+const guard = guardFetch(ptr, "inventory");                             // Next.js route handlers, Hono, Workers
+export async function POST(req: Request) { return (await guard(req)) ?? handle(req); }
+```
+
+The real congress case answers it on testnet: `support` was delivered and never paid, `stream` was paid in full.
+
+```bash
+cd sdk && npm ci && npm run build
+node examples/http-402.mjs CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ &
+curl -i -X POST http://localhost:8402/support   # 402 Payment Required, application/problem+json naming the agreement
+curl -i http://localhost:8402/support           # 200: reading still works
+curl -i -X POST http://localhost:8402/stream    # 200: paid in full
+```
+
+Every guarded response carries `Paid-To-Run-Access` (and `Paid-To-Run-Until` when the state will change), so the vendor's front end can show the grace warning before anything is restricted. The 402 body is an RFC 9457 problem document: `module`, `state`, `agreement`, `network`, `agreementUrl` and where the answer came from (`chain`, `cache` or the offline rule).
 
 ## What it does not protect
 
