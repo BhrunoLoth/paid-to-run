@@ -73,7 +73,8 @@ export function guideStep(g: GuideInput): GuideStep | null {
         hasMed ? ", and the mediator both sides named" : ""
       }. First the seal checks that the contract runs the audited paid-to-run code, then the terms are listed in plain words. After this, nobody can change them, not even the vendor.`,
       target: `#client ${act("accept")}`,
-      hint: "Click <b>Accept terms</b> in the client's agreement card.",
+      // The due dates are fixed at deployment, so the demo's short clocks already run while the client reads.
+      hint: `Click <b>Accept terms</b> in the client's agreement card. The demo's timers are short and already running: Inventory is due in ${cd(inv.terms.due)}.`,
     };
   }
 

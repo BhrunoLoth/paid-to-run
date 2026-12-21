@@ -578,7 +578,7 @@ export interface LogEntry {
 }
 
 export function logView(v: ViewState, entries: LogEntry[]): string {
-  if (!entries.length) return `<p class="log-empty">Transactions sent from this browser appear here, with links to stellar.expert.</p>`;
+  if (!entries.length) return `<p class="log-empty">Transactions sent from this browser appear here${v.chain.kind === "mock" ? " (simulated in mock mode)" : ", with links to stellar.expert"}.</p>`;
   return `<ol>${entries
     .map(
       (e) => `<li class="lg-${e.status}">

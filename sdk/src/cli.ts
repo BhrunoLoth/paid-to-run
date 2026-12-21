@@ -5,6 +5,7 @@
 // paid-to-run statement <contractId> [--lang en|pt] [--network testnet|mainnet]
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { StrKey } from "@stellar/stellar-sdk";
 import { AgreementError, PaidToRun, formatAmount, formatDate, formatStatement, statement } from "./index.js";
 
 const args = process.argv.slice(2);
@@ -40,6 +41,10 @@ if (
   process.exit(2);
 }
 
+if (!StrKey.isValidContract(contractId)) {
+  console.error(`${contractId}: not a valid contract ID (a C… address with a valid checksum)`);
+  process.exit(1);
+}
 const ptr = new PaidToRun({ contractId, network });
 
 // A failure to read: exit 1 for a wrong contract or argument, 3 when the chain wasn't reached.
