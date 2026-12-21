@@ -62,6 +62,9 @@ test("parses milestones() as the SDK's scValToNative gives it", () => {
       disputed_at: 9n, released: false, refunded: false, paid: 0n, split_by_timeout: false, mediated: false,
     },
   ]);
-  assert.deepEqual(ms[0], { index: 0, module: "stream", amount: 400n, deliverable: STREAM, deposited: true, released: true, refunded: false, disputed: false, paid: 400n });
+  assert.deepEqual(ms[0], {
+    index: 0, module: "stream", amount: 400n, deliverable: STREAM, deposited: true, released: true, refunded: false, disputed: false, paid: 400n,
+    due: 1, grace: 1, deliverBy: 1, review: 1, depositedAt: 5, deliveredAt: 6, disputedAt: 0, onTime: true, splitByTimeout: false, mediated: false,
+  });
   assert.deepEqual([ms[1].deliverable, ms[1].disputed], [null, true]);
 });

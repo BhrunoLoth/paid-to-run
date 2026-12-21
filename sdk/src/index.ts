@@ -8,6 +8,7 @@
  */
 import {
   Account,
+  Address,
   BASE_FEE,
   Contract,
   Keypair,
@@ -46,6 +47,73 @@ export interface MilestoneRecord {
   /** What the vendor was paid for this milestone. */
   paid: bigint;
 }
+
+/** A milestone with its terms and dates, as `inspect` and `statement` need it. */
+export interface MilestoneDetail extends MilestoneRecord {
+  /** Unix seconds by which the client must deposit. */
+  due: number;
+  /** Seconds after `due` before the module falls to read-only. */
+  grace: number;
+  /** Unix seconds by which the vendor must deliver. */
+  deliverBy: number;
+  /** Seconds the client has to review a delivery. */
+  review: number;
+  /** Unix seconds, 0 if never. */
+  depositedAt: number;
+  deliveredAt: number;
+  disputedAt: number;
+  onTime: boolean;
+  /** Closed by the half-and-half split after an unresolved dispute. */
+  splitByTimeout: boolean;
+  /** Closed by the mediator's ruling. */
+  mediated: boolean;
+}
+
+/**
+ * The build this repository's source compiles to (stellar-cli 30.1.0, rustc
+ * 1.100.1), the one AUDIT.md reviewed. See AGENTS.md to rebuild it.
+ */
+export const AUDITED_WASM_SHA256 = "189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5";
+
+/** What code a contract address runs, as its ledger entry says. */
+export type RawCode =
+  /** A fixed WASM hash. Only the contract itself could change it, and the audited source never does. */
+  | { kind: "wasm"; hash: string }
+  /** CAP-85: the code follows a tag another contract controls; whoever controls it can swap the code. */
+  | { kind: "external"; owner: string; tag: string; hash: string | null }
+  /** A Stellar Asset Contract (a token), not an agreement. */
+  | { kind: "asset" };
+
+export interface CodeCheck {
+  code: RawCode;
+  /** The hash it was compared with. */
+  expected: string;
+  /** Runs exactly the expected build, from a fixed hash. */
+  genuine: boolean;
+  detail: string;
+}
+
+/** Everything an agreement's terms say, read from the chain, in one object. */
+export interface Inspection {
+  contractId: string;
+  network: "testnet" | "mainnet";
+  code: CodeCheck;
+  vendor: string;
+  client: string;
+  token: string;
+  /** The token's symbol (e.g. USDC), null if it couldn't be read. */
+  symbol: string | null;
+  mediator: string | null;
+  accepted: boolean;
+  total: bigint;
+  milestones: MilestoneDetail[];
+}
+
+/** Reads what code the contract runs. Injectable for tests. */
+export type CodeReader = () => Promise<RawCode>;
+
+/** Simulates a read-only call on any contract. Injectable for tests. */
+export type ViewCall = (contractId: string, fn: string, args: xdr.ScVal[]) => Promise<unknown>;
 
 /** Reads `milestones()` from the chain. Injectable for tests. */
 export type MilestonesReader = () => Promise<MilestoneRecord[]>;
@@ -101,6 +169,10 @@ export interface PaidToRunOptions {
   reader?: AccessReader;
   /** Override how `milestones()` is read for `verifyBuild` (tests, custom transports). */
   milestonesReader?: MilestonesReader;
+  /** Override how the contract's code is read for `checkCode` and `inspect` (tests). */
+  codeReader?: CodeReader;
+  /** Override read-only calls for `inspect` (tests, custom transports). */
+  view?: ViewCall;
   /** Clock override (tests). */
   now?: () => number;
 }
@@ -148,6 +220,8 @@ export class PaidToRun {
   readonly network: "testnet" | "mainnet";
   private readonly reader: AccessReader;
   private readonly milestonesReader: MilestonesReader;
+  private readonly codeReader: CodeReader;
+  private readonly view: ViewCall;
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
   private readonly offlineMaxAgeMs: number;
@@ -165,12 +239,80 @@ export class PaidToRun {
     this.offlineMaxAgeMs = opts.offlineMaxAgeMs ?? 72 * 3600_000;
     this.offlinePolicy = opts.offlinePolicy ?? "open";
     // Built now unless a reader is injected (tests), so a bad contract ID is a constructor error, not "offline".
-    const mkView = () => chainView(opts.contractId, opts.rpcUrl ?? net.rpcUrl, opts.networkPassphrase ?? net.passphrase, opts.timeoutMs ?? 15_000);
-    let view: ReturnType<typeof chainView> | undefined = opts.reader ? undefined : mkView();
-    const call = (fn: string, args: xdr.ScVal[]) =>
-      (view ??= mkView())(fn, args);
+    const rpcUrl = opts.rpcUrl ?? net.rpcUrl;
+    const passphrase = opts.networkPassphrase ?? net.passphrase;
+    const timeoutMs = opts.timeoutMs ?? 15_000;
+    const views = new Map<string, ReturnType<typeof chainView>>();
+    const viewOf = (id: string) => {
+      let v = views.get(id);
+      if (!v) views.set(id, (v = chainView(id, rpcUrl, passphrase, timeoutMs)));
+      return v;
+    };
+    if (!opts.reader) viewOf(opts.contractId);
+    this.view = opts.view ?? ((id, fn, args) => viewOf(id)(fn, args));
+    const call = (fn: string, args: xdr.ScVal[]) => this.view(this.contractId, fn, args);
     this.reader = opts.reader ?? (async (module) => parseAccess(await call("access", [nativeToScVal(module, { type: "symbol" })])));
     this.milestonesReader = opts.milestonesReader ?? (async () => parseMilestones(await call("milestones", [])));
+    this.codeReader = opts.codeReader ?? (() => readCode(opts.contractId, rpcUrl, timeoutMs));
+  }
+
+  /**
+   * Does this address run the audited agreement code, from a fixed hash?
+   * Always asks the chain; a network failure throws instead of guessing.
+   */
+  async checkCode(expected: string = AUDITED_WASM_SHA256): Promise<CodeCheck> {
+    const want = expected.trim().toLowerCase();
+    const code = await this.codeReader();
+    if (code.kind === "asset") {
+      return { code, expected: want, genuine: false, detail: "This address is a token (a Stellar Asset Contract), not an agreement." };
+    }
+    if (code.kind === "external") {
+      return {
+        code,
+        expected: want,
+        genuine: false,
+        detail: `This contract's code follows the tag "${code.tag}" of ${code.owner}, so whoever controls that contract can swap the code at any time${code.hash === want ? ", even though it runs the audited build today" : ""}.`,
+      };
+    }
+    if (code.hash !== want) {
+      return { code, expected: want, genuine: false, detail: `This contract runs build ${code.hash.slice(0, 8)}…, not the audited build ${want.slice(0, 8)}…. Don't sign it until you know what that code does.` };
+    }
+    return {
+      code,
+      expected: want,
+      genuine: true,
+      detail: `Runs the audited build ${want.slice(0, 8)}…, which anyone can rebuild byte for byte from the public source. That source has no upgrade function, so no one, the vendor included, can change these rules after deployment.`,
+    };
+  }
+
+  /** The agreement's code check, parties and terms, read from the chain. */
+  async inspect(expected: string = AUDITED_WASM_SHA256): Promise<Inspection> {
+    const id = this.contractId;
+    const [code, parties, mediator, accepted, raw] = await Promise.all([
+      this.checkCode(expected),
+      this.view(id, "parties", []),
+      this.view(id, "mediator", []),
+      this.view(id, "accepted", []),
+      this.view(id, "milestones", []),
+    ]);
+    const p = parties as { vendor?: unknown; client?: unknown; token?: unknown };
+    if (!p?.vendor || !p.client || !p.token) throw new AgreementError(`${id} doesn't answer like a paid-to-run agreement`);
+    const token = String(p.token);
+    const symbol = await this.view(token, "symbol", []).then((s) => String(s), () => null);
+    const milestones = parseMilestones(raw);
+    return {
+      contractId: id,
+      network: this.network,
+      code,
+      vendor: String(p.vendor),
+      client: String(p.client),
+      token,
+      symbol,
+      mediator: mediator == null ? null : String(mediator),
+      accepted: Boolean(accepted),
+      total: milestones.reduce((a, m) => a + m.amount, 0n),
+      milestones,
+    };
   }
 
   /** Concurrent calls for the same module share one chain read. */
@@ -254,8 +396,8 @@ export function parseAccess(native: unknown): { state: AccessState; until: numbe
   return { state, until: until === 0 ? null : until * 1000 };
 }
 
-/** Parses `milestones()` (a Vec<Milestone>) into what `verifyBuild` needs. */
-export function parseMilestones(native: unknown): MilestoneRecord[] {
+/** Parses `milestones()` (a Vec<Milestone>). */
+export function parseMilestones(native: unknown): MilestoneDetail[] {
   if (!Array.isArray(native)) throw new AgreementError("unexpected milestones() result");
   return native.map((raw, index) => {
     const m = raw as Record<string, unknown>;
@@ -271,8 +413,49 @@ export function parseMilestones(native: unknown): MilestoneRecord[] {
       refunded: Boolean(m.refunded),
       disputed: Number(m.disputed_at ?? 0) !== 0,
       paid: BigInt((m.paid as bigint | undefined) ?? 0n),
+      due: Number(t.due ?? 0),
+      grace: Number(t.grace ?? 0),
+      deliverBy: Number(t.deliver_by ?? 0),
+      review: Number(t.review ?? 0),
+      depositedAt: Number(m.deposited_at ?? 0),
+      deliveredAt: Number(m.delivered_at ?? 0),
+      disputedAt: Number(m.disputed_at ?? 0),
+      onTime: Boolean(m.on_time),
+      splitByTimeout: Boolean(m.split_by_timeout),
+      mediated: Boolean(m.mediated),
     };
   });
+}
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+function timeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`RPC didn't answer ${what} in ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Reads the contract instance's executable from its ledger entry. */
+async function readCode(contractId: string, rpcUrl: string, timeoutMs: number): Promise<RawCode> {
+  const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  let inst: Awaited<ReturnType<rpc.Server["getContractInstance"]>>;
+  try {
+    inst = await timeout(server.getContractInstance(contractId), timeoutMs, "the contract lookup");
+  } catch (e) {
+    // The RPC answered "no such contract": a configuration error, not a network problem.
+    if ((e as { code?: number })?.code === 404) throw new AgreementError(`there is no contract ${contractId} on this network`);
+    throw e instanceof Error ? e : new Error(String((e as { message?: unknown })?.message ?? e));
+  }
+  const ex = inst.executable;
+  if (ex.type === "contractExecutableWasm") return { kind: "wasm", hash: hex(ex.wasmHash.toBytes()) };
+  if (ex.type === "contractExecutableStellarAsset") return { kind: "asset" };
+  const ref = ex.externalRef;
+  const hash = await timeout(server.getExternalRefWasmHash(ref), timeoutMs, "the external code lookup").then(hex, () => null);
+  return { kind: "external", owner: Address.fromScAddress(ref.executableOwner).toString(), tag: ref.tag.toString(), hash };
 }
 
 /** Simulates a read-only call. Network failures throw plain errors; contract answers throw AgreementError. */
@@ -308,3 +491,5 @@ function chainView(contractId: string, rpcUrl: string, passphrase: string, timeo
     return scValToNative(sim.result.retval);
   };
 }
+
+export { statement, formatStatement, formatAmount, formatDate, type Statement, type StatementLine, type LineKind } from "./statement.js";
