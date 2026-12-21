@@ -59,8 +59,8 @@ Valhalla plans to use paid-to-run, with the [clause template](docs/clause-templa
 
 It isn't just us:
 
-- 59% of US small businesses have invoices more than 30 days overdue, with US$17.7k outstanding on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
-- 62% of New York freelancers have not been paid for work they did, and fewer than 1% went to court ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
+- 59% of US small businesses have invoices more than 30 days overdue, and those with unpaid invoices are owed US$17.7k on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
+- 62% of New York freelancers surveyed had a client refuse to pay them at least once, and fewer than 1% took legal action ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
 - Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
 
 Billing platforms can tell the software what was paid (Stripe Entitlements does), but the vendor controls them, so the client has no protection from a vendor who controls the software. Escrow services protect the money but tell the software nothing. paid-to-run puts both in one contract that both sides can read.
@@ -252,10 +252,10 @@ Not legal advice. The design follows a preliminary review. A clause template for
 - Business-to-business only. Not for consumer contracts.
 - The on-chain agreement is referenced by a signed master agreement, which ties each Stellar address to a company. The on-chain `accept` proves which key accepted, not which company.
 - A grace period and a warning come before any restriction, and only the overdue module is restricted.
-- Data is never deleted, encrypted or withheld: reading and export always work (LGPD art. 18, GDPR arts. 15 and 20).
+- Data is never deleted, encrypted or withheld: reading and export always work, so the client, as controller, can keep answering its own customers' access and portability requests (LGPD art. 18; GDPR arts. 15 and 20).
 - No personal data on chain: only addresses, amounts, dates and hashes.
-- Paying an overdue milestone restores access, and a module paid in full becomes perpetual. A milestone split in half after an unresolved dispute can't be paid any more, so its module stays read-only.
-- A mediator, when named, is identified in the master agreement with their fee and the evidence they will look at; their on-chain ruling carries out that clause.
+- Paying an overdue milestone restores access, and a module paid in full becomes perpetual. A milestone split in half after an unresolved dispute can't be paid any more, so, for work delivered on time, its module stays read-only.
+- A mediator, when named, is identified in the master agreement with their fee and the evidence they will look at; their on-chain ruling carries out that clause. "Mediator" is the contract's name for a neutral third party who decides; in Brazil that is not mediation under Law 13.140/2015 (mediators there don't decide), so the Portuguese clause calls it a *terceiro decisor*.
 - In a Brazilian domestic contract, the price is set in BRL and USDC is the means of payment.
 
 ## License
