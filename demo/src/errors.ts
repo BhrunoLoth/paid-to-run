@@ -106,6 +106,9 @@ export class TimeoutError extends Error {
 }
 
 /** The contract exists (or not) but isn't a paid-to-run agreement. */
+/** A problem with the visitor's own wallet that the visitor can fix: said as it is. */
+export class WalletError extends Error {}
+
 export class NotAgreementError extends Error {
   constructor() {
     super("This contract isn't a paid-to-run agreement (or it doesn't exist on this network).");
@@ -155,7 +158,7 @@ export function parseContractError(text: string, fn?: string, agreementId?: stri
 /** A short, human message for anything thrown by the chain layer. */
 export function humanError(err: unknown): string {
   if (err instanceof ContractError || err instanceof TokenError || err instanceof UncertainTxError) return err.message;
-  if (err instanceof TimeoutError || err instanceof NotAgreementError) return err.message;
+  if (err instanceof TimeoutError || err instanceof NotAgreementError || err instanceof WalletError) return err.message;
   const text = err instanceof Error ? err.message : String(err);
   if (/Failed to fetch|NetworkError|ECONNREFUSED|ERR_NETWORK|Network Error|ERR_INTERNET_DISCONNECTED/i.test(text))
     return "Can't reach Stellar testnet. Check the connection and try again.";

@@ -49,6 +49,17 @@ The client hasn't accepted yet when setup ends: **Accept terms** is the first cl
 
 A setup that fails part-way (friendbot busy, network down) keeps what it did and resumes from the failed step on **Retry setup** (or **Resume setup** after a reload). It never does a step twice: the hash of each transaction is saved before it is sent and looked up on retry, the mint is skipped if the client already has its trustline, and the deploy reuses its salt, so a retry finds the agreement a lost confirmation left behind instead of deploying an orphan. A setup left part-way by an older version of this page (three keys, no mediator) keeps its keys, adds a mediator key and funds it on **Resume setup**.
 
+## The client's own wallet instead of a test key
+
+**Use my wallet as the client**, on the first screen, makes the client of the new agreement the account of the visitor's Varial wallet (the browser extension formerly called Freighter, through `@stellar/varial-sdk`), set to Testnet. Vendor, token issuer and mediator stay on test keys, because one visitor is playing every part. Test keys stay the default.
+
+- The page never holds a key of the client. For each client action it builds the transaction, the wallet shows it and signs, and the page checks that what came back is the same transaction before sending it (`src/wallet.ts`, `walletSource` in `src/chain.ts`).
+- Setup asks the wallet once, for a trustline to the demo token on that account (a new `PTRUSD` issuer every time, so a new trustline every time: testnet only). After that the wallet signs `accept`, `deposit`, `approve`, `dispute` and `refund`. For `settle`, which needs both sides, the wallet sends the transaction and the vendor's test key signs its authorization.
+- A transaction waiting for the wallet is valid for 5 minutes instead of 2. The demo's short clocks keep running meanwhile.
+- No wallet, a wallet on another network, a request declined, a wallet switched to another account: each is said in words and nothing is sent.
+
+How it is checked: `scripts/external-signer.mjs` runs the whole tour on testnet with a signer in the Node process standing in for the extension (a script can't click inside one), and fails unless the wallet was asked to sign exactly the client's actions, all sent from its own account. The extension's own window is checked by hand. `walkthrough.mjs` covers, without a network, the screen with no wallet installed and a setup whose client is a wallet.
+
 ## How the chain is used
 
 All chain access is in [`src/chain.ts`](src/chain.ts), behind a `Chain` interface; [`src/mock.ts`](src/mock.ts) implements the same interface in memory, with the contract's rules in [`src/rules.ts`](src/rules.ts) as pure functions.
@@ -89,6 +100,6 @@ NODE_PATH=$(npm root -g) node scripts/walkthrough.mjs http://localhost:4173/ sho
 
 ## Not done yet
 
-- Signing with a wallet (Stellar Wallets Kit) instead of demo keys.
+- Other wallets (Stellar Wallets Kit) and a wallet for the vendor's side: today only the client can sign with a wallet, and only with Varial.
 - `AGREEMENT_WASM_HASH` names the agreement WASM uploaded to testnet (the current one, with the mediator). After a redeploy, update it from `deployments/testnet.json`.
 - The timeouts, the tab lock, setup resume and the SDK reads were checked in mock mode and with the network blocked or faked; run a testnet pass before a recording.

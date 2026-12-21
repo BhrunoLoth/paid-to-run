@@ -10,6 +10,8 @@ export interface DemoState {
   keys: Partial<Record<Role, string>>;
   /** Public addresses (also known for read-only agreements). */
   addresses: Partial<Record<Role, string>>;
+  /** The client signs with an outside wallet: only its name and address are kept, never a secret. */
+  wallet?: { name: string; address: string };
   token?: string;
   contractId?: string;
   /** Setup progress, so a failed setup resumes where it stopped. */

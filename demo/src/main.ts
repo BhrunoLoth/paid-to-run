@@ -11,6 +11,7 @@ import { download, inventoryCsv, loadErp, nextSku, resetErp, salesCsv, saveErp, 
 import { NotAgreementError, UncertainTxError, humanError } from "./errors";
 import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from "./format";
 import { clearState } from "./store";
+import { connectWallet, type ExternalSigner } from "./wallet";
 import type { AccessState, Action, Role, SetupStep, Snapshot, TxPhase } from "./types";
 import { clientPane, logView, setupView, topbarInfo, vendorPane, type LogEntry, type ViewState } from "./views";
 import { guideCard, guideStep } from "./guide";
@@ -20,7 +21,11 @@ import { guideCard, guideStep } from "./guide";
 const params = new URLSearchParams(location.search);
 const MOCK = params.get("mock") === "1";
 const chain: Chain = MOCK ? new MockChain() : new TestnetChain();
+/** The wallet's own window is open, waiting for the visitor to share an account. */
+let connecting = false;
 const mock = MOCK ? (chain as MockChain) : null;
+// The mock signs everything itself: there is nothing for a wallet to sign.
+if (MOCK) document.querySelector("#tb-wallet")?.remove();
 
 /**
  * An agreement opened by ID (`?id=` or "Open existing") lives in memory only:
@@ -87,6 +92,9 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 function canSign(role: Role): boolean {
   // The mock signs for its own agreement; one opened by ID has no keys here (Release works from any key).
   if (MOCK) return !openedId || role === "issuer";
+  // The client may be the visitor's own wallet: it signs for the agreement that names its account.
+  const wallet = chain.state.wallet;
+  if (role === "client" && wallet) return !snap || snap.parties.client === wallet.address;
   const secret = chain.state.keys[role];
   if (!secret) return false;
   if (!snap || role === "issuer") return true;
@@ -351,6 +359,7 @@ function toast(text: string, tone: "good" | "bad" | "info" = "info"): void {
 const PHASE_LABEL: Record<TxPhase, string> = {
   simulating: "Simulating…",
   signing: "Signing…",
+  wallet: "Approve it in your wallet…",
   sending: "Sending…",
   confirming: "Confirming…",
 };
@@ -581,7 +590,13 @@ function settleDialog(index: number): void {
   dialog({
     title: `Split ${m.terms.module} by agreement`,
     body: `<p class="muted">Both sides sign one split of the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit and the milestone closes. ${
-      both ? (MOCK ? "" : "Both demo keys are in this browser, so it signs as both.") : "<b>Needs the client's key too, which isn't in this browser.</b>"
+      both
+        ? MOCK
+          ? ""
+          : chain.state.wallet
+            ? "The vendor's test key is in this browser and your wallet signs as the client."
+            : "Both demo keys are in this browser, so it signs as both."
+        : "<b>Needs the client's key too, which isn't in this browser.</b>"
     }</p>
       <label class="fld"><span>To the vendor (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
       <input type="range" name="r" min="0" max="${total}" step="1" value="${total / 2}" aria-label="Vendor share">
@@ -672,7 +687,11 @@ function keysDialog(): void {
     .filter((r) => s.addresses[r])
     .map(
       (r) => `<div class="keyrow"><b>${r}</b><code title="${s.addresses[r]}">${s.addresses[r]}</code>${
-        s.keys[r] ? `<details><summary>Show secret</summary><code class="secret">${s.keys[r]}</code></details>` : ""
+        s.keys[r]
+          ? `<details><summary>Show secret</summary><code class="secret">${s.keys[r]}</code></details>`
+          : r === "client" && s.wallet
+            ? `<span class="muted">Your ${esc(s.wallet.name)} wallet: its key never reaches this page.</span>`
+            : ""
       }</div>`,
     )
     .join("");
@@ -733,15 +752,36 @@ function confirmNewAgreement(): void {
   });
 }
 
-async function runSetup(): Promise<void> {
+/** A new agreement whose client is the visitor's own wallet: connect first, so a refusal changes nothing. */
+async function setupWithWallet(): Promise<void> {
+  if (MOCK || settingUp || connecting) return;
+  connecting = true;
+  let signer: ExternalSigner;
+  try {
+    signer = await connectWallet();
+  } catch (e) {
+    toast(humanError(e), "bad");
+    return;
+  } finally {
+    connecting = false;
+  }
+  await runSetup(signer);
+}
+
+/** `signer`: the client is that wallet. Without it, a fresh agreement goes back to test keys; a resumed one keeps what it had. */
+async function runSetup(signer?: ExternalSigner): Promise<void> {
   if (settingUp) return;
   const s = chain.state;
   // A finished setup (or an opened agreement) starts over with fresh keys; a failed one resumes.
-  if (!MOCK && s.contractId) {
+  // A wallet-signed setup can't be resumed as another account's, so a different wallet starts over too.
+  if (!MOCK && (s.contractId || (signer && (s.wallet?.address !== signer.address || s.keys.client)))) {
     s.keys = {};
     s.addresses = {};
     s.setup = undefined;
+    s.contractId = undefined;
+    chain.useWallet?.(null);
   }
+  if (signer) chain.useWallet?.(signer);
   openedId = null;
   if (new URL(location.href).searchParams.has("id")) {
     const url = new URL(location.href);
@@ -784,7 +824,25 @@ function onAct(act: string, index: number): void {
       return;
     case "repropose":
       // The terms ran out before the client accepted: that agreement can't be used, so no question to ask.
-      void runSetup();
+      // Same client as before: the wallet again, if that agreement was signed with one.
+      void (chain.state.wallet ? setupWithWallet() : runSetup());
+      return;
+    case "setup-wallet":
+      // Replacing an agreement forgets its test keys: ask first, like New demo agreement does.
+      if (chain.state.contractId) {
+        dialog({
+          title: "New agreement with your wallet as the client?",
+          body: `<p>The client's side is signed in your Varial wallet (formerly Freighter), set to Testnet; vendor, issuer and mediator get fresh test keys. This browser forgets the keys of your current agreement (${esc(
+            short(chain.state.contractId, 6, 6),
+          )}), which stays on testnet.</p>`,
+          submit: "Connect wallet",
+          onSubmit: () => {
+            void setupWithWallet();
+          },
+        });
+        return;
+      }
+      void setupWithWallet();
       return;
     case "open":
       openDialog();

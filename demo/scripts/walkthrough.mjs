@@ -424,6 +424,37 @@ if (process.env.OFFLINE_CHECK !== "0") {
   );
   await p2.close();
 
+  // The client's own wallet instead of a test key. No extension here: the page says so and changes nothing.
+  const pw = await ctx.newPage();
+  await pw.route(/stellar\.org|stellar\.expert/, (r) => r.abort("internetdisconnected"));
+  await pw.goto(base);
+  await pw.evaluate(() => localStorage.clear());
+  await pw.goto(base);
+  expect(await pw.locator('.overlay [data-act="setup-wallet"]', { hasText: "Use my wallet as the client" }).isVisible(), "testnet setup offers 'Use my wallet as the client'");
+  await pw.locator('.overlay [data-act="setup-wallet"]').click();
+  await pw.waitForSelector(".toast", { timeout: 20000 });
+  expect(/No Varial wallet answered/.test(await pw.locator(".toast").first().innerText()), "without a wallet extension the page says so");
+  expect((await pw.evaluate(() => localStorage.getItem("paid-to-run-demo:testnet"))) === null && (await pw.locator(".setup-steps").count()) === 0, "a wallet that isn't there starts no setup and stores nothing");
+  await pw.close();
+  // With a signer standing in for the wallet: the client is that account and no client secret is created.
+  const WALLET = "GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI";
+  const pw2 = await ctx.newPage();
+  await pw2.route(/stellar\.org|stellar\.expert/, (r) => r.abort("internetdisconnected"));
+  await pw2.addInitScript((address) => {
+    window.__ptrExternalSigner = { name: "Test signer", address: async () => address, signTransaction: async () => { throw new Error("offline"); } };
+  }, WALLET);
+  await pw2.goto(base);
+  await pw2.evaluate(() => localStorage.clear());
+  await pw2.goto(base);
+  await pw2.locator('.overlay [data-act="setup-wallet"]').click();
+  await pw2.waitForSelector(".setup-err", { timeout: 30000 });
+  const ws = await pw2.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet") ?? "{}"));
+  expect(ws.wallet?.address === WALLET && ws.addresses?.client === WALLET && !ws.keys?.client, "wallet setup: the client is the wallet's account and no client secret is created");
+  expect(!!ws.keys?.vendor && !!ws.keys?.issuer && !!ws.keys?.mediator, "wallet setup: vendor, issuer and mediator stay on test keys");
+  expect(/the client is your wallet/.test(await pw2.locator(".setup-steps li").first().innerText()), "wallet setup: the first step says the client is the wallet");
+  expect((await pw2.locator('.overlay [data-act="setup"]').innerText()) === "Retry setup", "a failed wallet setup offers 'Retry setup'");
+  await pw2.close();
+
   // ?id= never replaces the visitor's own agreement, and a hung RPC ends in a clear error.
   const OWN = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
   const OTHER = "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ";

@@ -40,6 +40,7 @@ import {
   tokenError,
 } from "./errors";
 import { loadState, saveState, type DemoState } from "./store";
+import { WalletError, connectWallet, type ExternalSigner } from "./wallet";
 import type {
   Action,
   CodeSeal,
@@ -65,6 +66,8 @@ export interface Chain {
   setup(onStep: (steps: SetupStep[]) => void): Promise<SetupResult>;
   txUrl(hash: string): string | null;
   contractUrl(id: string): string | null;
+  /** Testnet only: the client signs with an outside wallet instead of a test key (`null` goes back to test keys). */
+  useWallet?(signer: ExternalSigner | null): void;
 }
 
 /* ------------------------------------------------------------------ roles */
@@ -212,6 +215,15 @@ export const RPC_TIMEOUT_MS = 15_000;
 const CONFIRM_MS = 60_000;
 /** Validity of a transaction, counted on the ledger's clock. */
 const TX_VALID_SECS = 120;
+/** A transaction a person has to read and approve in a wallet gets longer. */
+const WALLET_VALID_SECS = 300;
+
+/** Whoever pays the fee and signs the envelope: a test key in this browser, or the client's wallet. */
+interface Source {
+  publicKey: string;
+  wallet: boolean;
+  sign(tx: Transaction): Promise<Transaction>;
+}
 
 export function withTimeout<T>(p: Promise<T>, what: string, ms = RPC_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -291,15 +303,78 @@ export class TestnetChain implements Chain {
     return s ? Keypair.fromSecret(s) : null;
   }
 
+  /* ---------- the client's wallet (optional) */
+
+  /** The connected wallet. Not stored: after a reload it is asked for again, on the first signature. */
+  private signer: ExternalSigner | null = null;
+
+  /**
+   * From the next setup on, the client is `signer`'s account and signs outside
+   * this page; `null` goes back to a test key. Only the address is remembered.
+   */
+  useWallet(signer: ExternalSigner | null): void {
+    this.signer = signer;
+    if (signer) {
+      this.state.wallet = { name: signer.name, address: signer.address };
+      delete this.state.keys.client;
+      this.state.addresses.client = signer.address;
+    } else {
+      delete this.state.wallet;
+    }
+  }
+
+  /** Can this browser sign as `role`: with a test key, or through the client's wallet. */
+  private holds(role: Role): boolean {
+    return !!this.state.keys[role] || (role === "client" && !!this.state.wallet);
+  }
+
+  private pub(role: Role): string {
+    return role === "client" && this.state.wallet ? this.state.wallet.address : this.keypair(role)!.publicKey();
+  }
+
+  private local(kp: Keypair): Source {
+    return {
+      publicKey: kp.publicKey(),
+      wallet: false,
+      sign: async (tx) => {
+        tx.sign(kp);
+        return tx;
+      },
+    };
+  }
+
+  /** The wallet signs exactly the envelope this page built, or nothing is sent. */
+  private walletSource(): Source {
+    const w = this.state.wallet!;
+    return {
+      publicKey: w.address,
+      wallet: true,
+      sign: async (tx) => {
+        this.signer ??= await connectWallet();
+        if (this.signer.address !== w.address) {
+          this.signer = null;
+          throw new WalletError(`The wallet is on a different account than this agreement's client (${w.address.slice(0, 4)}…${w.address.slice(-4)}). Switch back to it and try again.`);
+        }
+        const signed = TransactionBuilder.fromXDR(await this.signer.signTransaction(tx.toXDR()), NETWORK.passphrase) as Transaction;
+        if (toHex(signed.hash()) !== toHex(tx.hash())) throw new WalletError("The wallet returned a different transaction than the one it was asked to sign, so nothing was sent.");
+        return signed;
+      },
+    };
+  }
+
+  private source(role: Role): Source {
+    return role === "client" && this.state.wallet ? this.walletSource() : this.local(this.keypair(role)!);
+  }
+
   /* ---------- reads */
 
   /** Timebounds on the ledger's clock (skew-corrected), not the visitor's. */
-  private validUntil(): number {
-    return Math.floor(this.now()) + TX_VALID_SECS;
+  private validUntil(validSecs = TX_VALID_SECS): number {
+    return Math.floor(this.now()) + validSecs;
   }
 
-  private builder(source: Account, fee: string): TransactionBuilder {
-    return new TransactionBuilder(source, { fee, networkPassphrase: NETWORK.passphrase }).setTimebounds(0, this.validUntil());
+  private builder(source: Account, fee: string, validSecs = TX_VALID_SECS): TransactionBuilder {
+    return new TransactionBuilder(source, { fee, networkPassphrase: NETWORK.passphrase }).setTimebounds(0, this.validUntil(validSecs));
   }
 
   private noteLedgerTime(closeTime: number): void {
@@ -439,14 +514,17 @@ export class TestnetChain implements Chain {
   /* ---------- writes */
 
   async invoke(contractId: string, action: Action, snap: Snapshot, onPhase: (p: TxPhase) => void): Promise<TxResult> {
-    const src = sourceRole(action, (r) => !!this.state.keys[r]);
+    let src = sourceRole(action, (r) => this.holds(r));
     if (!src) throw new Error("This browser doesn't hold the key that has to sign this.");
+    // A wallet signs envelopes: whenever the client has to sign and is a wallet, the client
+    // sends the transaction and the test keys co-sign (`settle` needs the vendor too).
+    if (this.state.wallet && requiredSigners(action).includes("client")) src = "client";
     const cosigners = requiredSigners(action)
       .filter((r) => r !== src)
       .map((r) => this.keypair(r)!);
     const { fn, args } = callArgs(action, snap);
     const op = Operation.invokeContractFunction({ contract: contractId, function: fn, args });
-    return this.submitSoroban(op, this.keypair(src)!, cosigners, fn, onPhase, contractId);
+    return this.submitSoroban(op, this.source(src), cosigners, fn, onPhase, contractId);
   }
 
   /**
@@ -455,7 +533,7 @@ export class TestnetChain implements Chain {
    */
   private async submitSoroban(
     op: xdr.Operation,
-    source: Keypair,
+    source: Source,
     cosigners: Keypair[],
     fn: string,
     onPhase: (p: TxPhase) => void = () => {},
@@ -466,9 +544,10 @@ export class TestnetChain implements Chain {
     await this.syncClock();
     // Inside the lock: the sequence number is read fresh, after any other tab's transaction.
     return withTxLock(async () => {
-    const acct = await withTimeout(this.server.getAccount(source.publicKey()), "the account lookup");
+    const acct = await withTimeout(this.server.getAccount(source.publicKey), "the account lookup");
     const seq = acct.sequenceNumber();
-    const build = (o: xdr.Operation) => this.builder(new Account(source.publicKey(), seq), "10000").addOperation(o).build();
+    const build = (o: xdr.Operation) =>
+      this.builder(new Account(source.publicKey, seq), "10000", source.wallet ? WALLET_VALID_SECS : TX_VALID_SECS).addOperation(o).build();
     const simulate = (t: Transaction) => withTimeout(this.server.simulateTransaction(t), "the simulation");
 
     let tx = build(op);
@@ -501,9 +580,8 @@ export class TestnetChain implements Chain {
       this.throwIfSimError(sim, fn, agreementId);
     }
 
-    onPhase("signing");
-    const prepared = rpc.assembleTransaction(tx, sim).build();
-    prepared.sign(source);
+    onPhase(source.wallet ? "wallet" : "signing");
+    const prepared = await source.sign(rpc.assembleTransaction(tx, sim).build());
     return this.sendAndWait(prepared, onPhase, fn, agreementId, onHash);
     });
   }
@@ -590,10 +668,16 @@ export class TestnetChain implements Chain {
   async setup(onStep: (steps: SetupStep[]) => void): Promise<SetupResult> {
     const s = this.state;
     s.setup ??= { startedAt: Date.now() };
+    // With a wallet, the client has no key here: its account is the wallet's and it signs its own trustline.
+    const viaWallet = !!s.wallet;
     const steps: SetupStep[] = [
-      { id: "keys", label: "Create vendor, client, issuer and mediator keys in this browser", state: "todo" },
+      { id: "keys", label: viaWallet ? "Create vendor, issuer and mediator keys in this browser (the client is your wallet)" : "Create vendor, client, issuer and mediator keys in this browser", state: "todo" },
       { id: "fund", label: "Fund the four accounts with friendbot", state: "todo" },
-      { id: "issue", label: `Issue ${ASSET_CODE}: trustlines, ${CLIENT_MINT} to the client`, state: "todo" },
+      {
+        id: "issue",
+        label: viaWallet ? `Issue ${ASSET_CODE}: approve the client's trustline in your wallet, then ${CLIENT_MINT} to the client` : `Issue ${ASSET_CODE}: trustlines, ${CLIENT_MINT} to the client`,
+        state: "todo",
+      },
       { id: "sac", label: `Deploy the ${ASSET_CODE} token contract`, state: "todo" },
       { id: "deploy", label: "Vendor proposes the agreement (deploy with terms, naming the mediator)", state: "todo" },
     ];
@@ -618,11 +702,11 @@ export class TestnetChain implements Chain {
       }
     };
 
-    const ROLES: Role[] = ["vendor", "client", "issuer", "mediator"];
+    const ROLES: Role[] = viaWallet ? ["vendor", "issuer", "mediator"] : ["vendor", "client", "issuer", "mediator"];
     await run("keys", ROLES.every((r) => !!s.keys[r]), async () => {
       // A setup that stopped part-way before mediators existed keeps its keys and only adds the
       // mediator's (which then still has to be funded); a fresh one creates all four.
-      const resuming = !!(s.keys.vendor && s.keys.client && s.keys.issuer);
+      const resuming = !!(s.keys.vendor && (viaWallet || s.keys.client) && s.keys.issuer);
       for (const r of ROLES) {
         if (resuming && s.keys[r]) continue;
         const kp = Keypair.random();
@@ -638,10 +722,13 @@ export class TestnetChain implements Chain {
       delete s.token;
     });
     const kp = (r: Role) => Keypair.fromSecret(s.keys[r]!);
+    const clientAddress = this.pub("client");
+    s.addresses.client = clientAddress;
 
-    // The mediator is funded too: it pays the fee of its own ruling.
+    // The mediator is funded too: it pays the fee of its own ruling. A wallet account
+    // friendbot already funded is left as it is.
     await run("fund", !!s.setup.funded, async () => {
-      await Promise.all(ROLES.map((r) => this.friendbot(kp(r).publicKey())));
+      await Promise.all([...ROLES.map((r) => kp(r).publicKey()), ...(viaWallet ? [clientAddress] : [])].map((a) => this.friendbot(a)));
       s.setup!.funded = true;
     });
 
@@ -657,6 +744,31 @@ export class TestnetChain implements Chain {
       const saved = pendingFor("issue");
       if (saved && (await this.settleSaved(saved))) {
         set("issue", { txHash: saved.hash });
+      } else if (viaWallet) {
+        await this.syncClock();
+        // The client's trustline is the client's own transaction, signed in the wallet.
+        if (!(await this.hasTrustline(clientAddress, asset))) {
+          const client = this.walletSource();
+          await withTxLock(async () => {
+            const account = await withTimeout(this.server.getAccount(client.publicKey), "the account lookup");
+            const tx = this.builder(account, "1000", WALLET_VALID_SECS).addOperation(Operation.changeTrust({ asset })).build();
+            return this.sendAndWait(await client.sign(tx), () => {});
+          });
+        }
+        // The vendor's trustline and the payment to the client are one transaction: if the
+        // vendor already has its trustline, the mint landed and is never sent twice.
+        if (!(await this.hasTrustline(kp("vendor").publicKey(), asset))) {
+          const r = await withTxLock(async () => {
+            const issuer = await withTimeout(this.server.getAccount(kp("issuer").publicKey()), "the account lookup");
+            const tx = this.builder(issuer, "1000")
+              .addOperation(Operation.changeTrust({ asset, source: kp("vendor").publicKey() }))
+              .addOperation(Operation.payment({ destination: clientAddress, asset, amount: CLIENT_MINT }))
+              .build();
+            tx.sign(kp("issuer"), kp("vendor"));
+            return this.sendAndWait(tx, () => {}, undefined, undefined, remember("issue"));
+          });
+          set("issue", { txHash: r.hash });
+        }
       } else if (await this.hasTrustline(kp("client").publicKey(), asset)) {
         // Already minted (its confirmation was lost before it could be saved): never mint twice.
       } else {
@@ -680,7 +792,7 @@ export class TestnetChain implements Chain {
     s.token = asset.contractId(NETWORK.passphrase);
     await run("sac", !!s.setup.sac, async () => {
       try {
-        const r = await this.submitSoroban(Operation.createStellarAssetContract({ asset }), kp("issuer"), [], "createStellarAssetContract");
+        const r = await this.submitSoroban(Operation.createStellarAssetContract({ asset }), this.local(kp("issuer")), [], "createStellarAssetContract");
         set("sac", { txHash: r.hash });
       } catch (e) {
         // A retry after a lost confirmation: the token contract is already there.
@@ -717,7 +829,7 @@ export class TestnetChain implements Chain {
         salt,
         constructorArgs: [
           addr(kp("vendor").publicKey()),
-          addr(kp("client").publicKey()),
+          addr(clientAddress),
           addr(s.token!),
           xdr.ScVal.scvVec(demoTerms(now).map(termsScVal)),
           // The neutral party who may rule on a dispute (Option<Address>).
@@ -726,7 +838,7 @@ export class TestnetChain implements Chain {
       });
       let r;
       try {
-        r = await this.submitSoroban(op, kp("vendor"), [], "__constructor", () => {}, undefined, remember("deploy"));
+        r = await this.submitSoroban(op, this.local(kp("vendor")), [], "__constructor", () => {}, undefined, remember("deploy"));
       } catch (e) {
         if (/ExistingValue|already exists/i.test(String(e)) && (await this.exists(expectedId))) {
           s.contractId = expectedId;

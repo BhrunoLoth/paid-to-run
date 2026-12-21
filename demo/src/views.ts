@@ -292,7 +292,15 @@ function keyLine(v: ViewState, role: Role, address: string): string {
   const mock = v.chain.kind === "mock";
   return `<div class="keyline ${local ? "" : "ro"}" title="${address}">
     <code>${short(address, 4, 4)}</code>
-    <span>${local ? (mock ? "Mock key" : "Testnet key in this browser") : "View only: key not in this browser"}</span>
+    <span>${
+      local
+        ? mock
+          ? "Mock key"
+          : role === "client" && v.chain.state.wallet
+            ? `Your ${esc(v.chain.state.wallet.name)} wallet`
+            : "Testnet key in this browser"
+        : "View only: key not in this browser"
+    }</span>
   </div>`;
 }
 
@@ -551,6 +559,7 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <p class="lede">Aurora Joias runs a back office built by Northwind Studio. Each module is paid by one milestone of an agreement on Stellar, and the software asks that agreement what it may do. Leave inventory unpaid and watch it go to grace, then read-only, without anyone deleting a thing.</p>
     <div class="setup-actions">
       ${steps && !error ? "" : `<button class="btn primary big" data-act="setup">${error ? "Retry setup" : resumable ? "Resume setup" : "New demo agreement"}</button>`}
+      ${mock || steps || error || resumable ? "" : `<button class="btn big ghost" data-act="setup-wallet" title="The client's side is signed in your own wallet; vendor, issuer and mediator stay on test keys">Use my wallet as the client</button>`}
       <button class="btn big ghost" data-act="open">Open existing agreement</button>
       ${error && !mock ? `<a class="btn big ghost" id="try-mock" href="?mock=1">Run it without a network (mock)</a>` : ""}
     </div>
@@ -559,7 +568,7 @@ export function setupView(v: ViewState, steps: SetupStep[] | null, error: string
     <p class="fine">${
       mock
         ? "Mock chain: the contract's rules run in this page, with a clock you can speed up. Nothing touches the network."
-        : `Creates four keys in this browser's localStorage (vendor, client, token issuer, and a neutral mediator named in the terms). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in ${fmtDuration(DEMO_DUE)} with ${fmtDuration(DEMO_GRACE)} of grace, short on purpose so you can watch it; reports 400 ${ASSET_CODE} due in 7 days.`
+        : `Creates four keys in this browser's localStorage (vendor, client, token issuer, and a neutral mediator named in the terms). Stellar testnet only: they hold play money from friendbot and a demo ${ASSET_CODE} token. Terms: inventory 300 ${ASSET_CODE} due in ${fmtDuration(DEMO_DUE)} with ${fmtDuration(DEMO_GRACE)} of grace, short on purpose so you can watch it; reports 400 ${ASSET_CODE} due in 7 days. With <b>Use my wallet as the client</b>, the client's side is signed in your Varial wallet (formerly Freighter) set to Testnet instead of a test key: it adds a trustline for the demo token to that account and asks you to approve each client action.`
     }</p>
   </div>`;
 }

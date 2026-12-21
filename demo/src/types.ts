@@ -93,7 +93,8 @@ export type Action =
   | { fn: "mediate"; index: number; toVendor: bigint }
   | { fn: "withdraw"; to: "vendor" | "client" };
 
-export type TxPhase = "simulating" | "signing" | "sending" | "confirming";
+/** `wallet`: waiting for the visitor to approve the transaction in their own wallet. */
+export type TxPhase = "simulating" | "signing" | "wallet" | "sending" | "confirming";
 
 export interface TxResult {
   hash: string;
