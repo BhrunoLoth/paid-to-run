@@ -50,6 +50,16 @@ const mediate = async (i, toVendor) => {
   await click('dialog [type="submit"]');
   await idle();
 };
+/** The tour card's title and the element it points at ("act:index" or "#id"). */
+const guide = () => page.evaluate(() => {
+  const t = document.querySelector("#guide:not([hidden]) h3")?.textContent ?? null;
+  const el = document.querySelector(".guide-target");
+  return { title: t, target: el ? (el.dataset.act ? `${el.dataset.act}:${el.dataset.index ?? ""}` : `#${el.id}`) : null };
+});
+const expectGuide = async (title, target, msg) => {
+  const g = await guide();
+  expect(g.title === title && g.target === target, `tour: ${msg} (got "${g.title}" → ${g.target})`);
+};
 const newAgreement = async () => {
   await click('.tb-right [data-act="setup"]');
   if (await page.locator("dialog[open]").count()) await click('dialog [type="submit"]');
@@ -59,24 +69,33 @@ const newAgreement = async () => {
 await page.goto(`${base}?mock=1`);
 await page.evaluate(() => localStorage.clear());
 await page.goto(`${base}?mock=1`);
+await expectGuide("Create a demo agreement", "setup:", "first step points at New demo agreement");
 await shot("01-setup");
 
 await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
 await page.waitForSelector('.mod[data-module="inventory"]');
-expect(await page.locator(".explainer").isVisible(), "the one-line explainer is visible under the header");
+await expectGuide("The client accepts the terms", "accept:", "after setup, the client accepts");
+expect(!(await page.locator(".explainer").isVisible()), "the tour takes the explainer's place");
+await page.locator('#guide [data-guide="hide"]').click();
+expect(!(await page.locator("#guide").isVisible()) && (await page.locator(".explainer").isVisible()), "Hide puts the one-line explainer back");
 expect((await page.locator(".explainer").innerText()).includes("Active → Grace → Read-only"), "explainer names the three states");
+expect((await page.evaluate(() => document.querySelectorAll(".guide-target").length)) === 0, "a hidden tour highlights nothing");
+await page.locator('.tb-right [data-guide="toggle"]').click();
+await expectGuide("The client accepts the terms", "accept:", "Guide brings the tour back at the same step");
 await shot("02-proposed");
 
 await click('[data-act="accept"]');
 await idle();
 expect((await page.evaluate(() => window.__ptr.snap().accepted)) === true, "client accepted");
 expect(await page.locator(".bill-acts .signs-as", { hasText: "signs as Client" }).first().isVisible(), "client actions say 'signs as Client'");
+await expectGuide("The client pays for Reports", "deposit:1", "after accepting, deposit for Reports");
 await shot("03-accepted");
 
 // Reports: deposit, deliver, approve → Perpetual
 await click('[data-act="deposit"][data-index="1"]');
 await idle();
+await expectGuide("The vendor delivers Reports", "deliver:1", "after the deposit, the vendor delivers");
 expect(await page.locator('.ms[data-ms="1"] .signs-as', { hasText: "signs as Vendor" }).isVisible(), "vendor actions say 'signs as Vendor'");
 await click('[data-act="deliver"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
@@ -92,6 +111,7 @@ expect(/client approves this delivery/.test(await page.locator('.ms[data-ms="1"]
 // Before the review window ends the contract would refuse (TooEarly): the button says so instead.
 expect(await page.locator('[data-act="release"][data-index="1"]').isDisabled(), "release is off while the review window is open");
 expect(/opens in/.test(await page.locator('.ms[data-ms="1"] .btn-wait').innerText()), "release shows when it opens");
+await expectGuide("The client approves the delivery", "approve:1", "after delivery, the client approves");
 await shot("05-too-early", 1500);
 await click('[data-act="approve"][data-index="1"]');
 await page.waitForSelector("dialog[open]");
@@ -102,12 +122,15 @@ expect((await page.evaluate(() => window.__ptr.snap().access.reports.source)) ==
 
 // Inventory left unpaid: Active → Grace → ReadOnly on a fast clock
 expect((await accessOf("inventory")) === "Active", "inventory Active before due");
+await expectGuide("Reports is yours for good. Now don't pay Inventory", "#mod-inventory", "after approval, leave Inventory unpaid");
 await shot("06-perpetual");
 await clock(200);
 expect((await accessOf("inventory")) === "Grace", "inventory Grace after due");
+await expectGuide("Grace: it still works, with a warning", "#mod-inventory", "grace explained");
 await shot("07-grace");
 await clock(200);
 expect((await accessOf("inventory")) === "ReadOnly", "inventory ReadOnly after grace");
+await expectGuide("Read-only: nothing is deleted. Now pay it", "deposit:0", "read-only: pay inventory");
 const add = page.locator('[data-erp="add-item"]');
 expect(await add.isDisabled(), "add item disabled when read-only");
 expect((await add.getAttribute("title")) === "Locked until paid" && (await add.getAttribute("aria-label")) === "Locked until paid", "disabled Add item says 'Locked until paid'");
@@ -118,6 +141,7 @@ await shot("08-readonly");
 await click('[data-act="deposit"][data-index="0"]');
 await idle();
 expect((await accessOf("inventory")) === "Active", "deposit restores inventory to Active");
+await expectGuide("Paid: editing is back. Now a disagreement", "deliver:0", "after paying, the vendor delivers inventory");
 await page.waitForSelector("#mod-inventory .b-paid", { timeout: 3000 });
 expect((await page.locator("#mod-inventory .b-paid").innerText()).includes("Paid: editing is back, nothing was lost."), "green 'Paid: editing is back' banner");
 await shot("09-paid-back", 600);
@@ -131,6 +155,7 @@ expect((await page.evaluate(() => !!window.__ptr.snap().parties.mediator)) === t
 // Deliver, dispute, nobody settles and the mediator never rules: after 60 days the half split leaves the module read-only
 await deliver(0);
 expect((await page.locator(".med").count()) === 0, "no mediator panel before a dispute");
+await expectGuide("The client disputes the delivery", "dispute:0", "after delivery, the client disputes");
 await click('[data-act="dispute"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
 const dTxt = await page.locator("dialog").innerText();
@@ -142,6 +167,7 @@ expect(await medBox.isVisible(), "a disputed milestone shows the Mediator panel"
 expect((await medBox.locator(".signs-as").innerText()) === "signs as Mediator", "mediator action says 'signs as Mediator'");
 expect(/after 60 days it splits in half and the module stays read-only/.test(await medBox.innerText()), "mediator panel: without a ruling, half split after 60 days");
 expect(/Disputed: the mediator can decide/.test(await page.locator(".bill-row").first().innerText()), "client billing says the mediator can decide");
+await expectGuide("The mediator decides", "mediate:0", "a dispute goes to the mediator");
 await shot("10-disputed");
 await click('[data-act="settle"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
@@ -160,6 +186,7 @@ expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "S
 expect(/split in half after a dispute nobody settled or ruled on/.test(await page.locator("#mod-inventory .b-ro").innerText()), "client banner explains the forced split");
 expect((await add.getAttribute("title")) === "Locked: the payment was split in half", "Add item explains the forced-split lock");
 expect((await medBox.count()) === 0, "the mediator panel goes away once the milestone is closed");
+await expectGuide("That's the whole deal", null, "every milestone closed: the closing card");
 await shot("12-forced-split-readonly");
 
 // Narrow screen: billing right under the module chips, SKU and Metal hidden
@@ -380,7 +407,8 @@ if (process.env.OFFLINE_CHECK !== "0") {
   expect(/forgets the keys of your current agreement/.test(await p3.locator("dialog").innerText()), "New demo agreement on the error overlay asks before forgetting keys");
   await p3.locator("dialog [data-close]").click();
   expect((await p3.evaluate(() => JSON.parse(localStorage.getItem("paid-to-run-demo:testnet")).keys.vendor)) === keys.keys.vendor, "cancel keeps the keys");
-  await p3.locator('.tb-right [data-act="keys"]').click();
+  await p3.locator(".tb-more > summary").click();
+  await p3.locator('.tb-menu [data-act="keys"]').click();
   expect((await p3.locator("dialog").innerText()).includes(OWN), "the Keys dialog shows the full ID of the visitor's own agreement");
   expect(/mediator\s+G[A-Z2-7]{55}/i.test(await p3.locator("dialog").innerText()), "the Keys dialog lists the mediator key");
   await p3.close();

@@ -13,6 +13,7 @@ import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from 
 import { clearState } from "./store";
 import type { AccessState, Action, Role, SetupStep, Snapshot, TxPhase } from "./types";
 import { clientPane, logView, setupView, topbarInfo, vendorPane, type LogEntry, type ViewState } from "./views";
+import { guideCard, guideStep } from "./guide";
 
 /* ---------------------------------------------------------------- state */
 
@@ -146,8 +147,50 @@ function render(): void {
     );
   }
   if (mock) patch($("#tb-clock"), clockView());
+  renderGuide();
   flashChanges();
   tick();
+}
+
+/* ---------------------------------------------------------------- guide */
+
+const GUIDE_KEY = "paid-to-run-demo:guide";
+let guideHidden = localStorage.getItem(GUIDE_KEY) === "hidden";
+let guideAt: string | null = null;
+
+/** The tour card, and a ring around the button it points at. */
+function renderGuide(): void {
+  const step = guideStep({ snap, now: chain.now(), mock: MOCK, foreign: !!openedId, settingUp });
+  const box = $("#guide");
+  document.querySelector(".tb-guide")?.classList.toggle("on", !guideHidden && !!step);
+  document.querySelectorAll(".guide-target").forEach((el) => el.classList.remove("guide-target"));
+  document.body.classList.toggle("guide-on", !!step && !guideHidden);
+  if (!step || guideHidden) {
+    box.hidden = true;
+    guideAt = null;
+    return;
+  }
+  box.hidden = false;
+  patch(box, guideCard(step, busy ? busyLabel : null));
+  const target = step.target ? document.querySelector<HTMLElement>(step.target) : null;
+  if (target) target.classList.add("guide-target");
+  // Bring the next button into view once per step, not on every poll.
+  if (step.id !== guideAt) {
+    guideAt = step.id;
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+}
+
+function setGuideHidden(hidden: boolean): void {
+  guideHidden = hidden;
+  try {
+    if (hidden) localStorage.setItem(GUIDE_KEY, "hidden");
+    else localStorage.removeItem(GUIDE_KEY);
+  } catch {
+    /* storage disabled: the choice lasts until reload */
+  }
+  guideAt = null;
+  render();
 }
 
 /** One short pulse on a module whose access state just changed. */
@@ -850,6 +893,9 @@ function onErp(act: string, index: number): void {
 
 document.addEventListener("click", (ev) => {
   const t = ev.target as HTMLElement;
+  document.querySelectorAll<HTMLDetailsElement>("details.tb-more[open]").forEach((d) => {
+    if (!d.contains(t) || t.closest(".tb-menu")) d.open = false;
+  });
   const a = t.closest<HTMLElement>("[data-act]");
   if (a && !(a as HTMLButtonElement).disabled) {
     onAct(a.dataset.act!, Number(a.dataset.index ?? -1));
@@ -858,6 +904,11 @@ document.addEventListener("click", (ev) => {
   const e = t.closest<HTMLElement>("[data-erp]");
   if (e && !(e as HTMLButtonElement).disabled) {
     onErp(e.dataset.erp!, Number(e.dataset.index ?? -1));
+    return;
+  }
+  const gd = t.closest<HTMLElement>("[data-guide]");
+  if (gd) {
+    setGuideHidden(gd.dataset.guide === "hide" || (gd.dataset.guide === "toggle" && !guideHidden));
     return;
   }
   const c = t.closest<HTMLElement>("[data-clock]");
