@@ -142,8 +142,14 @@ Fees and dispute rules checked on 19 December 2026 in each project's own docs or
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
-| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (112 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (113 scripted checks). Signs with throwaway test keys kept in the browser; wallet connection is on the roadmap |
 | Earlier deployments of the first contract version, including one with Circle's testnet USDC | [deployments/archive](deployments/archive) |
+
+### What was built during the hackathon
+
+Everything in this repository was written during Stellar Hacks: Full Orbit. The GitHub repository was created on 18 December 2026 at 00:02 UTC, the first commit followed a minute later, and the earliest testnet deployments, in [deployments/archive](deployments/archive), are from the same night; the git history and the ledger timestamps on stellar.expert show the rest. No code comes from an earlier project. What is reused is open source and listed in the manifests (`soroban-sdk`, `@stellar/stellar-sdk`, Vite), plus the idea credited above to Nick Szabo.
+
+The code and the documents were written with AI assistance (Claude, named in each commit's trailer). The product decisions and the real case are the author's, and the testnet runs were made from the author's own machine. The reviews in [AUDIT.md](AUDIT.md) are AI-assisted too, and say so. The congress case figures (26 hours, 57% paid) are the author's own account: the repository can show the case replayed on testnet, not the original invoices.
 
 ## How to run
 
