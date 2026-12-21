@@ -41,7 +41,7 @@ A starting point for the master agreement a software house and its business clie
 
 **X.10 Third-party risks.** The parties acknowledge that the token's issuer may freeze accounts or reverse funds, and that payouts the Agreement cannot send stay in the Agreement until withdrawn. No personal data is recorded on chain, only addresses, amounts, dates and hashes.
 
-**X.11 Network unavailability.** A failure to reach the Stellar network is not a payment default. A module paid in full is never restricted because the network or its RPC provider is unavailable. For software the Vendor hosts, writes may pause while the Agreement can't be read, reading and export keep working, and the Vendor restores normal use as soon as the network answers.
+**X.11 Network unavailability.** A failure to reach the Stellar network is not a payment default. The Vendor shall not let an outage of the network or of its RPC provider restrict a module paid in full, for example by keeping a module enabled once the Agreement has reported it as perpetual. For other modules of software the Vendor hosts, writes may pause while the Agreement can't be read; reading and export keep working, and normal use returns as soon as the network answers.
 
 **X.12 Invoices.** The Vendor issues the invoice for each milestone `[when the deposit is released to it / on deposit]`, for the amount set in Annex A.
 
@@ -81,7 +81,7 @@ A starting point for the master agreement a software house and its business clie
 
 **X.10 Riscos de terceiros.** As partes reconhecem que o emissor do token pode congelar contas ou reverter fundos, e que pagamentos que o Acordo não conseguir enviar ficam nele até serem sacados. Nenhum dado pessoal é registrado on-chain, apenas endereços, valores, datas e hashes.
 
-**X.11 Indisponibilidade da rede.** A falha em acessar a rede Stellar não é inadimplência. Módulo quitado integralmente nunca é restringido por indisponibilidade da rede ou do provedor de RPC. No software hospedado pela CONTRATADA, a gravação pode ficar suspensa enquanto o Acordo não puder ser lido, consulta e exportação continuam funcionando, e a CONTRATADA restabelece o uso normal assim que a rede responder.
+**X.11 Indisponibilidade da rede.** A falha em acessar a rede Stellar não é inadimplência. A CONTRATADA não deixará que a indisponibilidade da rede ou do provedor de RPC restrinja módulo quitado integralmente, por exemplo mantendo liberado o módulo que o Acordo já informou como perpétuo. Nos demais módulos do software hospedado pela CONTRATADA, a gravação pode ficar suspensa enquanto o Acordo não puder ser lido; consulta e exportação continuam funcionando, e o uso normal volta assim que a rede responder.
 
 **X.12 Nota fiscal.** A CONTRATADA emite a nota fiscal de cada etapa `[quando o depósito lhe for liberado / no depósito]`, pelo valor do Anexo A.
 
