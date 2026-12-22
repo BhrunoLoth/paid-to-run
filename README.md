@@ -55,23 +55,24 @@ Billing platforms can tell the software what was paid (Stripe Entitlements does)
 
 ## What vendors told us so far
 
-As of 22 December 2026: **two complete answers, both from direct conversations, and none from the form.** That is a signal, not proof of demand. Both people agreed in writing to be quoted anonymously, and at least one is a personal contact of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here.
+As of 22 December 2026: **three complete answers, all from direct conversations, and none from the form.** That is a signal, not proof of demand. All three agreed in writing to be quoted anonymously, and at least two are personal contacts of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here.
 
-| | Professional at a technology company | Owner of a design agency |
-|---|---|---|
-| Clients paying late or disappearing? | "Yes, many." On a project of R$ 80 thousand a month, the client was slow to pay and the project stopped | Yes, but mild: about 15 days late, renegotiated into instalments. It cost more time talking than money |
-| Protection today | Down payment, contract, switching the system off | Contract (sometimes agreed over WhatsApp) and "unplugging" what was delivered |
-| Would use it? | Yes, "a very good idea" | Yes, if the client can pay in instalments and both sides are sure the project goes on |
-| Fair price | 1% to 1.5% of the volume | Pay per use, around 5%, like a card machine; a subscription ties you down and is cancelled in a month with no project |
+| | Professional at a technology company | Owner of a design agency | Owner of an agency outside software |
+|---|---|---|---|
+| Clients paying late or disappearing? | "Yes, many." On a project of R$ 80 thousand a month, the client was slow to pay and the project stopped | Yes, but mild: about 15 days late, renegotiated into instalments. It cost more time talking than money | Not in the last 12 months. Years ago, a client didn't pay a tax due in the client's state and the agency had to pay it |
+| Protection today | Down payment, contract, switching the system off | Contract (sometimes agreed over WhatsApp) and "unplugging" what was delivered | Holding back the delivery |
+| Would use it? | Yes, "a very good idea" | Yes, if the client can pay in instalments and both sides are sure the project goes on | Yes, if almost all of what they deliver were digital |
+| Fair price | 1% to 1.5% of the volume | Pay per use, around 5%, like a card machine; a subscription ties you down and is cancelled in a month with no project | A percentage in tiers by project size (up to 10k, 50k, 100k and so on); a subscription might suit agencies but is harder to manage |
 
-**What supports the idea.** Both have had clients pay late, and both already protect themselves by switching off what they delivered, the one-sided switch this project replaces with rules both sides sign.
+**What supports the idea.** Two of the three have had clients pay late. All three protect themselves with the delivery itself: two switch off what they delivered, one holds it back. That is the one-sided leverage this project replaces with rules both sides sign.
 
 **What goes against our plan, or isn't solved.**
 
-- **Price.** Both suggested a percentage; we had planned a fixed price and a subscription. The subscription is gone and the rest is open ([How it makes money](#how-it-makes-money)).
-- **Severity.** For the agency the late payment was an annoyance, not a loss.
+- **Price.** All three suggested a percentage; we had planned a fixed price and a subscription. The subscription is gone and the rest is open ([How it makes money](#how-it-makes-money)).
+- **Severity.** For the design agency the late payment was an annoyance, not a loss, and the third person had no late client in the last year.
+- **Digital deliveries only.** The third person would use it only if their work were almost all digital. That is a real limit: a physical product can't turn read-only, so outside software only the escrow would be left.
 - **Instalments.** Milestones are instalments agreed up front, and the vendor can give more time (`extend`), but an overdue milestone can't be split into smaller payments: each one is deposited whole.
-- **Digital dollars.** A sales contact at a third company answered only how it gets paid from abroad: mostly PayPal, then card and bank transfer. We don't count that as validation. It points to an adoption barrier: nobody we heard from mentioned being paid in digital dollars today.
+- **Digital dollars.** A sales contact at another company answered only how it gets paid from abroad: mostly PayPal, then card and bank transfer. We don't count that as validation. It points to an adoption barrier: nobody we heard from mentioned being paid in digital dollars today.
 
 **Response rate.** About 18 direct messages to companies brought that one partial reply and no complete answer. A LinkedIn post, a TabNews post, a WhatsApp group of agency owners and developers, and the public form brought none. This was the week before Christmas, and only one-to-one conversations worked. Answers that arrive by 27 December will be added here, including the ones that disagree.
 
@@ -270,10 +271,10 @@ The contract takes no fee: every token deposited goes to the vendor, back to the
 Everything below is a plan, not on sale yet and still being validated:
 
 - **Main model: a fixed R$ 390 per agreement.** That is 1.3% of a R$ 30 thousand project, and it stays R$ 390 on a R$ 300 thousand one. It weighs more on small deals: 7.8% of a R$ 5 thousand project.
-- **Alternative under consideration: a small percentage of the agreement's value, with a cap.** Both vendors who [answered in full](#what-vendors-told-us-so-far) suggested a percentage. It would suit small deals better; the rate and the cap are not set.
+- **Alternative under consideration: a small percentage of the agreement's value, with a cap.** All three people who [answered in full](#what-vendors-told-us-so-far) suggested a percentage, one of them in tiers by project size. It would suit small deals better; the rate, the tiers and the cap are not set.
 - **What we rule out: a high, uncapped percentage.** It pushes two parties who already know each other to close the deal outside the tool.
 
-An earlier plan had a monthly subscription. We dropped it after those answers: neither vendor proposed one, and one said a subscription gets cancelled in the first month without a project.
+An earlier plan had a monthly subscription. We dropped it after those answers: nobody preferred one, one person said a subscription gets cancelled in the first month without a project, and another that it is harder to manage.
 
 For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
 
