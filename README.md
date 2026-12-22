@@ -53,6 +53,28 @@ It isn't just us:
 
 Billing platforms can tell the software what was paid (Stripe Entitlements does), but the vendor controls them, so the client has no protection from a vendor who controls the software. Escrow services protect the money but tell the software nothing. paid-to-run puts both in one contract that both sides can read.
 
+## What vendors told us so far
+
+As of 22 December 2026: **two complete answers, both from direct conversations, and none from the form.** That is a signal, not proof of demand. Both people agreed in writing to be quoted anonymously, and at least one is a personal contact of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here.
+
+| | Professional at a technology company | Owner of a design agency |
+|---|---|---|
+| Clients paying late or disappearing? | "Yes, many." On a project of R$ 80 thousand a month, the client was slow to pay and the project stopped | Yes, but mild: about 15 days late, renegotiated into instalments. It cost more time talking than money |
+| Protection today | Down payment, contract, switching the system off | Contract (sometimes agreed over WhatsApp) and "unplugging" what was delivered |
+| Would use it? | Yes, "a very good idea" | Yes, if the client can pay in instalments and both sides are sure the project goes on |
+| Fair price | 1% to 1.5% of the volume | Pay per use, around 5%, like a card machine; a subscription ties you down and is cancelled in a month with no project |
+
+**What supports the idea.** Both have had clients pay late, and both already protect themselves by switching off what they delivered, the one-sided switch this project replaces with rules both sides sign.
+
+**What goes against our plan, or isn't solved.**
+
+- **Price.** Both suggested a percentage; we had planned a fixed price and a subscription. The subscription is gone and the rest is open ([How it makes money](#how-it-makes-money)).
+- **Severity.** For the agency the late payment was an annoyance, not a loss.
+- **Instalments.** Milestones are instalments agreed up front, and the vendor can give more time (`extend`), but an overdue milestone can't be split into smaller payments: each one is deposited whole.
+- **Digital dollars.** A sales contact at a third company answered only how it gets paid from abroad: mostly PayPal, then card and bank transfer. We don't count that as validation. It points to an adoption barrier: nobody we heard from mentioned being paid in digital dollars today.
+
+**Response rate.** About 18 direct messages to companies brought that one partial reply and no complete answer. A LinkedIn post, a TabNews post, a WhatsApp group of agency owners and developers, and the public form brought none. This was the week before Christmas, and only one-to-one conversations worked. Answers that arrive by 27 December will be added here, including the ones that disagree.
+
 ## Who it's for
 
 Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
@@ -243,9 +265,17 @@ Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code 
 
 ## How it makes money
 
-The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
+The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house **per agreement, with no subscription**: no project, no bill. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
-Planned launch price, not on sale yet and still being validated with software houses: **R$ 390 per agreement, or R$ 990 a month for up to 10 active agreements.** On a R$ 30 thousand project that is 1.3%, and it stays R$ 390 on a R$ 300 thousand one. For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
+Everything below is a plan, not on sale yet and still being validated:
+
+- **Main model: a fixed R$ 390 per agreement.** That is 1.3% of a R$ 30 thousand project, and it stays R$ 390 on a R$ 300 thousand one. It weighs more on small deals: 7.8% of a R$ 5 thousand project.
+- **Alternative under consideration: a small percentage of the agreement's value, with a cap.** Both vendors who [answered in full](#what-vendors-told-us-so-far) suggested a percentage. It would suit small deals better; the rate and the cap are not set.
+- **What we rule out: a high, uncapped percentage.** It pushes two parties who already know each other to close the deal outside the tool.
+
+An earlier plan had a monthly subscription. We dropped it after those answers: neither vendor proposed one, and one said a subscription gets cancelled in the first month without a project.
+
+For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
 
 ## Why Stellar
 
@@ -276,7 +306,7 @@ paid-to-run doesn't find clients or freelancers. It's for a software house and a
 | Today | What goes wrong | What paid-to-run changes |
 |---|---|---|
 | A contract with a down payment, then collections and court | Small debts cost more to collect than they're worth; the client has no guarantee the work comes | The money is committed before work starts; an unpaid module restricts itself; nobody goes to court over a small milestone |
-| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No percentage of the project and no platform in the middle; disputes go to a mediator the two choose |
+| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No marketplace cut and no platform in the middle; disputes go to a mediator the two choose |
 | The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
 
 Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
