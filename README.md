@@ -68,7 +68,7 @@ As of 22 December 2026: **three complete answers, all from direct conversations,
 
 **What goes against our plan, or isn't solved.**
 
-- **Price.** All three suggested a percentage; we had planned a fixed price and a subscription. The subscription is gone and the rest is open ([How it makes money](#how-it-makes-money)).
+- **Price.** All three suggested a percentage; we had planned one flat price and a subscription. We now plan a fixed price by project size, which is closer to what they asked for but still not a percentage ([How it makes money](#how-it-makes-money)).
 - **Severity.** For the design agency the late payment was an annoyance, not a loss, and the third person had no late client in the last year.
 - **Digital deliveries only.** The third person would use it only if their work were almost all digital. That is a real limit: a physical product can't turn read-only, so outside software only the escrow would be left.
 - **Instalments.** Milestones are instalments agreed up front, and the vendor can give more time (`extend`), but an overdue milestone can't be split into smaller payments: each one is deposited whole.
@@ -268,13 +268,18 @@ Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code 
 
 The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house **per agreement, with no subscription**: no project, no bill. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
-Everything below is a plan, not on sale yet and still being validated:
+Planned prices, not on sale yet and **still being validated**: one fixed price per agreement, set by the size of the project.
 
-- **Main model: a fixed R$ 390 per agreement.** That is 1.3% of a R$ 30 thousand project, and it stays R$ 390 on a R$ 300 thousand one. It weighs more on small deals: 7.8% of a R$ 5 thousand project.
-- **Alternative under consideration: a small percentage of the agreement's value, with a cap.** All three people who [answered in full](#what-vendors-told-us-so-far) suggested a percentage, one of them in tiers by project size. It would suit small deals better; the rate, the tiers and the cap are not set.
+| Agreement's total value | Price per agreement | As a share of the project |
+|---|---|---|
+| Up to R$ 10 thousand | R$ 190 | 1.9% at R$ 10 thousand, 3.8% at R$ 5 thousand |
+| Up to R$ 50 thousand | R$ 390 | 1.3% at R$ 30 thousand |
+| Up to R$ 100 thousand | R$ 790 | 0.8% at R$ 100 thousand |
+| Above R$ 100 thousand | R$ 1,490 | 0.5% at R$ 300 thousand |
+
+- **Why tiers.** All three people who [answered in full](#what-vendors-told-us-so-far) suggested a price that grows with the project, and one described these size bands. A fixed price inside each band keeps the bill known before signing. The bands come from that answer; the amounts are ours, and nobody has agreed to pay them yet.
 - **What we rule out: a high, uncapped percentage.** It pushes two parties who already know each other to close the deal outside the tool.
-
-An earlier plan had a monthly subscription. We dropped it after those answers: nobody preferred one, one person said a subscription gets cancelled in the first month without a project, and another that it is harder to manage.
+- **What we dropped: a monthly subscription.** Nobody preferred one, one person said it gets cancelled in the first month without a project, and another that it is harder to manage.
 
 For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
 
