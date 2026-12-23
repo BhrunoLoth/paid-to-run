@@ -58,7 +58,7 @@ A setup that fails part-way (friendbot busy, network down) keeps what it did and
 - A transaction waiting for the wallet is valid for 5 minutes instead of 2. The demo's short clocks keep running meanwhile.
 - No wallet, a wallet on another network, a request declined, a wallet switched to another account: each is said in words and nothing is sent.
 
-How it is checked: `scripts/external-signer.mjs` runs the whole tour on testnet with a signer in the Node process standing in for the extension (a script can't click inside one), and fails unless the wallet was asked to sign exactly the client's actions, all sent from its own account. The extension's own window is checked by hand: the author did it once, on 23 December 2026, in Chrome on Windows on testnet, through the whole tour and one declined request. No script repeats that run. `walkthrough.mjs` covers, without a network, the screen with no wallet installed and a setup whose client is a wallet.
+How it is checked: `scripts/external-signer.mjs` runs the whole tour on testnet with a signer in the Node process standing in for the extension (a script can't click inside one), and fails unless the wallet was asked to sign exactly the client's actions, all sent from its own account. The extension's own window is checked by hand: the author did it once, on 23 December 2026, in Chrome on Windows on testnet, through the whole tour, one declined request and one try with the wallet on mainnet, which the demo refused. No script repeats that run. `walkthrough.mjs` covers, without a network, the screen with no wallet installed and a setup whose client is a wallet.
 
 ## How the chain is used
 
