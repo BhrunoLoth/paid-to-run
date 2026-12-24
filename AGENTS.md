@@ -60,6 +60,14 @@ sha256sum /tmp/deployed.wasm
 
 Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. `./scripts/check-testnet.sh` does the download and the comparison for both recorded agreements in one go (`MATCH` twice, exit 0; exit 3 if testnet RPC wasn't reached). CI does both halves on every push: the `contract` job rebuilds the WASM and fails if it differs from the hash recorded in `deployments/`, and the `testnet` job runs that script (when testnet RPC is down it warns that nothing was compared instead of failing).
 
+That hash also has a build attestation. On every push to `main`, the `contract` job signs a statement, kept by GitHub, that this repository's `ci.yml` workflow built a file with that sha256 from that commit (`actions/attest`). To check it on the file fetched above:
+
+```bash
+gh attestation verify /tmp/deployed.wasm --repo BhrunoLoth/paid-to-run
+```
+
+Expected: exit code 0. `--format json` prints what was signed: SLSA provenance naming `.github/workflows/ci.yml` on `refs/heads/main` and the commit. The check goes by the file's sha256, so it works on the file you built above as well. It was run on 24 December 2026 with GitHub CLI 2.95.0, on the code fetched from testnet and on the WASM that CI built; an old CLI such as 2.45.0 doesn't have the `attestation` command.
+
 ## A contract asking the agreement: about 1 minute
 
 `contracts/points` is an example Soroban contract whose writes call `access(module)` on an agreement. Two instances follow the congress agreement on testnet (`deployments/testnet-points.json`). With the Stellar CLI and any funded testnet identity (`stellar keys generate me --network testnet --fund`):

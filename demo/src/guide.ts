@@ -5,10 +5,11 @@
  * the tour advances when the chain confirms the action (on testnet or in the
  * mock), and it picks up where the agreement is after a reload.
  */
-import { ASSET_CODE } from "./config";
+import { ASSET_CODE, CONGRESS_AGREEMENT, REPO_URL, disputePeriod } from "./config";
 import { esc, fmtAmount } from "./format";
-import { reviewEnds } from "./status";
+import { disputeDays, reviewEnds } from "./status";
 import type { Milestone, Snapshot } from "./types";
+import { icon } from "./views";
 
 export interface GuideStep {
   id: string;
@@ -21,6 +22,8 @@ export interface GuideStep {
   target: string | null;
   /** Where that element is, in words (trusted HTML). */
   hint?: string;
+  /** Where to go from here; each opens in a new tab. */
+  links?: { href: string; label: string }[];
 }
 
 export interface GuideInput {
@@ -193,12 +196,25 @@ export function guideStep(g: GuideInput): GuideStep | null {
         hint: "Click <b>Dispute</b> in the client's agreement card.",
       };
     }
+    // Nobody settled or ruled inside the dispute period: the same release call now splits the deposit in half.
+    if (g.now >= inv.disputedAt + disputePeriod(hasMed)) {
+      return {
+        id: "forced-split",
+        n: 11,
+        title: `${hasMed ? "No ruling" : "No deal"} in ${disputeDays(hasMed)} days: the deposit splits in half`,
+        body: `Nobody settled this dispute${
+          hasMed ? " and the mediator never ruled" : ""
+        }, so the contract ends it by itself: anyone can send the split. Half of the ${amt(inv)} goes to the vendor, half back to the client, and the module turns read-only, because half paid is not paid. Nobody can sit on the money.`,
+        target: act("release", INV),
+        hint: "Click <b>Split in half</b> in the vendor's inventory milestone.",
+      };
+    }
     return hasMed
       ? {
           id: "mediate",
           n: 11,
           title: "The mediator decides",
-          body: `The mediator both sides named looks at what was asked and what was delivered, and splits the ${amt(inv)} any way. The ruling unlocks the module. With no ruling, after 60 days it would split in half and stay read-only, so nobody can sit on the money.`,
+          body: `The mediator both sides named looks at what was asked and what was delivered, and splits the ${amt(inv)} any way. The ruling unlocks the module. With no ruling, after 60 days it would split in half and the module would turn read-only, so nobody can sit on the money.`,
           target: act("mediate", INV),
           hint: "Click <b>Mediator decides…</b> in the mediator's panel, and pick a split.",
         }
@@ -206,7 +222,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
           id: "settle",
           n: 11,
           title: "Both sides settle",
-          body: `This agreement names no mediator, so vendor and client sign one split of the ${amt(inv)} together. With no deal, after 30 days it splits in half and the module stays read-only.`,
+          body: `This agreement names no mediator, so vendor and client sign one split of the ${amt(inv)} together. With no deal, after 30 days it splits in half and the module turns read-only.`,
           target: `#vendor ${act("settle", INV)}`,
           hint: "Click <b>Split by agreement</b> in the vendor's inventory milestone.",
         };
@@ -220,6 +236,10 @@ export function guideStep(g: GuideInput): GuideStep | null {
       g.mock ? "" : ", with links to stellar.expert"
     }. The vendor's real software asks the same question with one SDK call: <code>access(module)</code>.`,
     target: null,
+    links: [
+      { href: REPO_URL, label: "Source and README on GitHub" },
+      { href: `?id=${CONGRESS_AGREEMENT}`, label: "The real case, replayed on testnet" },
+    ],
   };
 }
 
@@ -227,7 +247,7 @@ export function guideStep(g: GuideInput): GuideStep | null {
 function ending(m: Milestone, hasMed: boolean): string {
   if (m.refunded) return "Inventory's deposit went back to the client.";
   if (m.mediated) return "The dispute ended with the mediator's ruling instead of a lawsuit.";
-  if (m.splitByTimeout) return `Nobody settled the dispute, so after ${hasMed ? 60 : 30} days it split in half and the module stays read-only: half paid is not paid.`;
+  if (m.splitByTimeout) return `Nobody settled the dispute, so after ${hasMed ? 60 : 30} days it split in half and the module turned read-only: half paid is not paid.`;
   if (m.disputedAt) return "The dispute ended with a split both sides signed.";
   return "Inventory was paid to the vendor.";
 }
@@ -249,5 +269,6 @@ export function guideCard(step: GuideStep, busyLabel: string | null): string {
     <p>${step.body}</p>
     ${busyLabel ? `<p class="guide-busy"><span class="spin"></span>${esc(busyLabel)}: the tour moves on when the chain confirms.</p>` : ""}
     ${step.hint ? `<p class="guide-hint">${step.hint}</p>` : ""}
+    ${step.links ? `<p class="guide-links">${step.links.map((l) => `<a class="ext" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}${icon.out}</a>`).join("")}</p>` : ""}
   </div>`;
 }

@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="paid-to-run: software that follows the payment. Live demo on Stellar testnet." />
+    <!-- Link preview (Open Graph): what a chat or a social network shows when this address is pasted.
+         Absolute addresses, because crawlers don't resolve relative ones. scripts/og-image.mjs draws the picture. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="paid-to-run: software that follows the payment" />
+    <meta property="og:description" content="The client's software asks a Stellar agreement what it may do: active, grace, read-only, or theirs for good. Live demo on testnet, nothing to install." />
+    <meta property="og:url" content="https://bhrunoloth.github.io/paid-to-run/" />
+    <meta property="og:image" content="https://bhrunoloth.github.io/paid-to-run/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="paid-to-run: watch software follow the payment. Left unpaid, a module goes from Active to Grace to Read-only. Paid in full, it is yours for good." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23182131'/%3E%3Cpath d='M9 22V10h7a4 4 0 0 1 0 8H9' fill='none' stroke='%2346c69b' stroke-width='3'/%3E%3C/svg%3E" />
     <title>paid-to-run demo</title>
   </head>
@@ -20,10 +31,11 @@
         <button class="btn small ghost" data-act="open">Open existing</button>
         <button class="btn small" data-act="setup">New demo agreement</button>
         <details class="tb-more">
-          <summary class="btn small ghost" title="Keys and reset">More</summary>
+          <summary class="btn small ghost" title="Source, keys and reset">More</summary>
           <div class="tb-menu">
             <button class="btn small ghost" data-act="setup-wallet" id="tb-wallet" title="A new agreement whose client signs in your own wallet (Varial, formerly Freighter)">New, with my wallet</button>
             <button class="btn small ghost" data-act="keys">Test keys</button>
+            <a class="btn small ghost" href="https://github.com/BhrunoLoth/paid-to-run" target="_blank" rel="noopener">Source on GitHub</a>
             <button class="btn small ghost danger-text" data-act="reset">Reset demo</button>
           </div>
         </details>

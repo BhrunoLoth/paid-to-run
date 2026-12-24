@@ -27,6 +27,11 @@ export function reviewEnds(m: Milestone): number {
   return Math.max(m.deliveredAt, paid) + m.terms.review;
 }
 
+/** For a delivered milestone still waiting for its deposit: when the review would end if the client paid at `now`. */
+export function reviewEndsIfPaidAt(m: Milestone, now: number): number {
+  return reviewEnds({ ...m, depositedAt: now });
+}
+
 /** Days a dispute may stay open before the half split: 30, or 60 when the terms name a mediator. */
 export const disputeDays = (hasMediator: boolean) => disputePeriod(hasMediator) / 86_400;
 
@@ -87,10 +92,10 @@ export function nextStep(m: Milestone, accepted: boolean, now: number, amount: s
   if (m.disputedAt) {
     const days = disputeDays(hasMediator);
     if (now >= m.disputedAt + disputePeriod(hasMediator))
-      return `Next: ${days} days passed without a ${hasMediator ? "deal or a ruling" : "deal"}. Anyone can release: the deposit splits in half and the module stays read-only.`;
+      return `Next: ${days} days passed without a ${hasMediator ? "deal or a ruling" : "deal"}. Anyone can split the deposit in half now, and the module turns read-only.`;
     if (hasMediator)
-      return `Next: deliver a fix the client approves, agree a split both sign, or the mediator decides. Without a ruling, after ${days} days it splits in half and the module stays read-only.`;
-    return `Next: deliver a fix the client approves, or agree a split both sign. After ${days} days without a deal it splits in half and the module stays read-only.`;
+      return `Next: deliver a fix the client approves, agree a split both sign, or the mediator decides. Without a ruling, after ${days} days it splits in half and the module turns read-only.`;
+    return `Next: deliver a fix the client approves, or agree a split both sign. After ${days} days without a deal it splits in half and the module turns read-only.`;
   }
   if (deposited && delivered) {
     if (now < reviewEnds(m)) return "Next: the client approves this delivery, or the review window ends in silence and you release the payment.";
@@ -100,6 +105,12 @@ export function nextStep(m: Milestone, accepted: boolean, now: number, amount: s
     if (now <= m.terms.deliverBy) return "Next: deliver the work. Its sha256 goes on chain and the client reviews it.";
     return "Delivery deadline missed: deliver now, or the client may take the deposit back.";
   }
-  if (delivered) return `Next: the client deposits ${amount}. The review starts then.`;
+  if (delivered) {
+    const deposit = `Next: the client deposits ${amount}.`;
+    if (now <= m.terms.due + m.terms.grace) return `${deposit} The review starts then.`;
+    // Past the grace period the window no longer waits for the deposit (see `reviewEnds`).
+    if (now < reviewEndsIfPaidAt(m, now)) return `${deposit} The review window is already running: paying late doesn't restart it.`;
+    return `${deposit} The review window of this delivery is over: a deposit made now goes to the vendor without a new review.`;
+  }
   return `Next: the client deposits ${amount} and you deliver, in either order.`;
 }

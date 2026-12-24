@@ -4,13 +4,19 @@
 //   NODE_PATH=$(npm root -g) node scripts/walkthrough.mjs [url] [outdir]
 // Needs Playwright with Chromium (not a dependency of the demo).
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const base = process.argv[2] ?? "http://localhost:4173/";
 const out = process.argv[3] ?? "shots";
 mkdirSync(out, { recursive: true });
+
+/** The repository, and the real case recorded on testnet: the demo links to both. */
+const REPO = "https://github.com/BhrunoLoth/paid-to-run";
+const CONGRESS = JSON.parse(readFileSync(new URL("../../deployments/testnet-congress.json", import.meta.url), "utf8")).agreement;
+/** Where the demo is hosted: the address its link preview (Open Graph) has to name. */
+const HOSTED = "https://bhrunoloth.github.io/paid-to-run/";
 
 const expect = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exitCode = 1; } else console.log("ok:", msg); };
 
@@ -38,6 +44,8 @@ const accessOf = (m) => page.evaluate((m) => window.__ptr.snap()?.access[m]?.sta
 const firstLog = () => page.locator("#log-list li").first().innerText();
 const msOf = (i) => page.evaluate((i) => { const m = window.__ptr.snap().milestones[i]; return { released: m.released, paid: String(m.paid), forced: m.splitByTimeout, mediated: m.mediated }; }, i);
 const balances = () => page.evaluate(() => { const b = window.__ptr.snap().balances; return { vendor: String(b.vendor), client: String(b.client), contract: String(b.contract) }; });
+const nextOf = (i) => page.locator(`.ms[data-ms="${i}"] .next`).innerText();
+const reviewField = (i) => page.locator(`.ms[data-ms="${i}"] .f`, { hasText: "Review window" }).locator("dd").innerText();
 const U = 10_000_000n;
 const dlgSubmit = async () => { await page.waitForSelector("dialog[open]"); await click('dialog [type="submit"]'); await idle(); };
 const deliver = async (i) => { await click(`[data-act="deliver"][data-index="${i}"]`); await dlgSubmit(); };
@@ -71,6 +79,21 @@ await page.evaluate(() => localStorage.clear());
 await page.goto(`${base}?mock=1`);
 await expectGuide("Create a demo agreement", "setup:", "first step points at New demo agreement");
 await shot("01-setup");
+// The link preview: what a chat or a social network shows when the demo's address is pasted.
+{
+  const og = await page.evaluate(async () => {
+    const meta = (k) => document.querySelector(`meta[property="${k}"], meta[name="${k}"]`)?.getAttribute("content") ?? "";
+    const img = new Image();
+    img.src = "og.png"; // the file this build serves next to the page
+    await img.decode().catch(() => {});
+    return { title: meta("og:title"), description: meta("og:description"), url: meta("og:url"), image: meta("og:image"), card: meta("twitter:card"), served: `${img.naturalWidth}x${img.naturalHeight}` };
+  });
+  expect(
+    og.title.length > 0 && og.description.length > 0 && og.url === HOSTED && og.image === `${HOSTED}og.png` && og.card === "summary_large_image",
+    `link preview: the page gives chats and social networks a title, a description, its address and a picture (got ${og.card || "no card"}, ${og.image || "no picture"})`,
+  );
+  expect(og.served === "1200x630", `link preview: this build serves that picture, 1200×630 (got ${og.served})`);
+}
 
 await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
@@ -176,13 +199,16 @@ await expectGuide("The client disputes the delivery", "dispute:0", "after delive
 await click('[data-act="dispute"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
 const dTxt = await page.locator("dialog").innerText();
-expect(/mediator named in the terms decides/.test(dTxt) && /after 60 days it is split in half and the module stays read-only/.test(dTxt), "dispute dialog: the mediator can decide, else half split after 60 days (read-only)");
+expect(/mediator named in the terms decides/.test(dTxt) && /after 60 days it is split in half and the module turns read-only/.test(dTxt), "dispute dialog: the mediator can decide, else half split after 60 days (the module turns read-only)");
 await click('dialog [type="submit"]');
 await idle();
 const medBox = page.locator('.ms[data-ms="0"] .med');
 expect(await medBox.isVisible(), "a disputed milestone shows the Mediator panel");
 expect((await medBox.locator(".signs-as").innerText()) === "signs as Mediator", "mediator action says 'signs as Mediator'");
-expect(/after 60 days it splits in half and the module stays read-only/.test(await medBox.innerText()), "mediator panel: without a ruling, half split after 60 days");
+expect(/after 60 days it splits in half and the module turns read-only/.test(await medBox.innerText()), "mediator panel: without a ruling, half split after 60 days");
+// The deposit is in, so the module is Active while the dispute is open: no text may say it "stays" read-only.
+expect((await accessOf("inventory")) === "Active" && !/stays? read-only/.test(await page.locator("body").innerText()), "an open dispute leaves the module Active, and no text says it 'stays' read-only");
+expect(await page.locator('[data-act="release"][data-index="0"]', { hasText: "Split in half (after 60 days)" }).isVisible(), "on a disputed milestone the release button says what it does: 'Split in half (after 60 days)'");
 expect(/Disputed: the mediator can decide/.test(await page.locator(".bill-row").first().innerText()), "client billing says the mediator can decide");
 await expectGuide("The mediator decides", "mediate:0", "a dispute goes to the mediator");
 await shot("10-disputed");
@@ -194,8 +220,11 @@ await clock(31 * 86400);
 expect(await page.locator('[data-act="release"][data-index="0"]').isDisabled() && !(await msOf(0)).released, "with a mediator, 31 days aren't enough: release stays off");
 expect(/60 days/.test(await page.locator('[data-act="release"][data-index="0"]').getAttribute("title")), "the disabled release says it opens 60 days after the dispute");
 await clock(30 * 86400);
+expect(!(await page.locator('[data-act="release"][data-index="0"]').isDisabled()) && /Anyone can split the deposit in half now/.test(await nextOf(0)), "60 days after the dispute the split is on, and the vendor card says anyone can send it");
+await expectGuide("No ruling in 60 days: the deposit splits in half", "release:0", "after the dispute period the tour points at the half split, not at the mediator");
 await click('[data-act="release"][data-index="0"]');
 await idle();
+expect(/Anyone\s+Split inventory in half\s/.test(await firstLog()), "the log calls it a half split, not a release of the payment");
 const ms0 = await msOf(0);
 expect(ms0.released && ms0.paid === "1500000000" && ms0.forced && !ms0.mediated, "with a mediator, the dispute splits half-and-half after 60 days (split_by_timeout)");
 expect((await accessOf("inventory")) === "ReadOnly", "forced split leaves inventory read-only (half paid isn't paid)");
@@ -204,6 +233,12 @@ expect(/split in half after a dispute nobody settled or ruled on/.test(await pag
 expect((await add.getAttribute("title")) === "Locked: the payment was split in half", "Add item explains the forced-split lock");
 expect((await medBox.count()) === 0, "the mediator panel goes away once the milestone is closed");
 await expectGuide("That's the whole deal", null, "every milestone closed: the closing card");
+expect(/split in half and the module turned read-only/.test(await page.locator("#guide").innerText()), "the closing card says the module turned read-only with the forced split");
+{
+  // The tour ends with somewhere to go: the source, and the real case in this same page.
+  const links = await page.evaluate(() => [...document.querySelectorAll("#guide .guide-links a")].map((a) => ({ href: a.getAttribute("href"), target: a.target, rel: a.rel })));
+  expect(links.some((l) => l.href === REPO) && links.some((l) => l.href === `?id=${CONGRESS}`) && links.every((l) => l.target === "_blank" && /noopener/.test(l.rel)), `the closing card links to the repository and to the real case on testnet (${links.map((l) => l.href).join(", ")})`);
+}
 await shot("12-forced-split-readonly");
 
 // Narrow screen: billing right under the module chips, SKU and Metal hidden
@@ -295,10 +330,11 @@ await idle();
 await deliver(0);
 await click('[data-act="dispute"][data-index="0"]');
 await page.waitForSelector("dialog[open]");
-expect(/30 days pass without a deal and it is split in half \(the module stays read-only\)/.test(await page.locator("dialog").innerText()), "dispute dialog without a mediator: 30 days");
+expect(/30 days pass without a deal and it is split in half \(the module turns read-only\)/.test(await page.locator("dialog").innerText()), "dispute dialog without a mediator: 30 days");
 await click('dialog [type="submit"]');
 await idle();
 expect((await page.locator(".med").count()) === 0, "no mediator: no Mediator panel on a dispute");
+expect(await page.locator('[data-act="release"][data-index="0"]', { hasText: "Split in half (after 30 days)" }).isVisible(), "no mediator: the release button says 'Split in half (after 30 days)'");
 await page.evaluate(() => window.__ptr.send({ fn: "mediate", index: 0, toVendor: 0n }));
 expect(/names no mediator/.test(await firstLog()), "a ruling without a mediator fails (NoMediator)");
 await clock(31 * 86400);
@@ -315,8 +351,12 @@ await newAgreement();
 await clock(400); // past the inventory due date and its grace, before accepting
 expect(await page.locator(".accept .bad", { hasText: "These terms expired" }).isVisible(), "expired terms are flagged before accepting");
 await expectGuide("These terms ran out before the client accepted", "repropose:", "expired terms: the tour points at Propose the terms again");
-await click('[data-act="accept"]');
-await idle();
+{
+  // The contract would refuse it (TermsExpired): the button says so instead of letting the click fail.
+  const acc = page.locator('#client [data-act="accept"]');
+  expect((await acc.isDisabled()) && /expired/.test((await acc.getAttribute("title")) ?? ""), "expired terms: Accept terms is off and says why");
+}
+await page.evaluate(() => window.__ptr.send({ fn: "accept" }));
 expect(/These terms expired/.test(await firstLog()), "accept after due + grace fails with TermsExpired");
 // Propose again: a fresh agreement, with no question asked.
 const expiredId = await page.evaluate(() => window.__ptr.snap().contractId);
@@ -341,6 +381,22 @@ await expectGuide("The review window ended in silence", "release:0", "after the 
 await click('[data-act="release"][data-index="0"]');
 await idle();
 await expectGuide("That's the whole deal", null, "a silent release ends the tour");
+
+// Paying late doesn't reopen a review (lib.rs, review_ends): the vendor card says what a deposit made now gets.
+await newAgreement();
+await click('[data-act="accept"]');
+await idle();
+await deliver(0);
+const inGrace = /The review starts then/.test(await nextOf(0)) && /not started/.test(await reviewField(0));
+await clock(160); // past inventory's due date (90 s) and grace (60 s): the window counts from the end of grace
+expect(inGrace && /review window is already running: paying late doesn't restart it/.test(await nextOf(0)) && /left/.test(await reviewField(0)), "a delivery waiting for its deposit: inside the grace period the review starts with the deposit; after it, the window is already running");
+await clock(100); // past due + grace + review (90 s)
+const overText = /review window of this delivery is over: a deposit made now goes to the vendor without a new review/.test(await nextOf(0)) && /^Ended/.test(await reviewField(0));
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+const releaseOn = !(await page.locator('[data-act="release"][data-index="0"]').isDisabled());
+await page.evaluate(() => window.__ptr.send({ fn: "dispute", index: 0 }));
+expect(overText && releaseOn && /too late to dispute/.test(await firstLog()), "after due + grace + review the vendor card says a deposit gets no new review, and the rules agree: release is on at once and a dispute is too late");
 await newAgreement();
 await click('[data-act="accept"]');
 await idle();
@@ -359,6 +415,7 @@ expect((await page.locator(".mod.generic").count()) === 2 && (await page.locator
 expect((await accessOf("stream")) === "Perpetual" && (await accessOf("support")) === "ReadOnly", "congress case: stream Perpetual, support ReadOnly");
 expect(/No mediator/.test(await page.locator(".deal-med").innerText()), "congress case (no mediator) renders with 'No mediator'");
 expect(await page.locator('[data-act="mine"]').isVisible(), "an agreement opened by ID offers 'Back to my agreement'");
+expect(/a deposit made now goes to the vendor without a new review/.test(await nextOf(1)) && /^Ended/.test(await reviewField(1)), "congress case: support was delivered and never paid, so a deposit now gets no new review");
 expect(await page.locator('[data-act="approve"], [data-act="deposit"]').first().isDisabled({ timeout: 2000 }).catch(() => true), "opened by ID: client actions are view only");
 await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
 await shot("14-congress-by-id", 300);
@@ -383,6 +440,81 @@ await page.goto(`${base}?mock=1&preset=congress`);
 await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("support"), null, { timeout: 5000 });
 expect((await accessOf("support")) === "ReadOnly" && (await page.locator(".mod.generic").count()) === 2, "?mock=1&preset=congress opens the congress-like agreement");
 await shot("18-congress-preset");
+
+// A laptop window (1366x768): the client pane is shorter than the accept card.
+{
+  const lp = await browser.newPage({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
+  lp.on("pageerror", (e) => errors.push(String(e)));
+  lp.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  const lpIdle = () => lp.waitForFunction(() => !document.querySelector(".btn.is-busy"), null, { timeout: 15000 });
+  const lpAct = async (sel, dlg = false) => {
+    await lp.locator(sel).first().click();
+    if (dlg) { await lp.waitForSelector("dialog[open]"); await lp.locator('dialog [type="submit"]').click(); }
+    await lpIdle();
+  };
+  /** Where `sel` is inside the client pane, and whether anything is painted over its middle. */
+  const inPane = (sel) => lp.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    const r = el.getBoundingClientRect();
+    const p = document.querySelector("#client").getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), paneTop: Math.round(p.top), paneBottom: Math.round(p.bottom), inside: r.top >= p.top && r.bottom <= p.bottom, clear: !!top && (top === el || el.contains(top)) };
+  }, sel);
+  await lp.goto(`${base}?mock=1`);
+  await lp.locator('.overlay [data-act="setup"]').click();
+  await lp.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
+  {
+    // The "deployed" toast shows right when the Accept button is the next click: it must not sit on the panes.
+    const t = await lp.evaluate(() => {
+      const r = document.querySelector(".toast")?.getBoundingClientRect();
+      const p = document.querySelector("#client").getBoundingClientRect();
+      return r ? { toastTop: Math.round(r.top), paneBottom: Math.round(p.bottom) } : null;
+    });
+    expect(!!t && t.toastTop >= t.paneBottom, `laptop window: a toast sits over the activity strip, below the panes (${JSON.stringify(t)})`);
+  }
+  await lp.waitForTimeout(1200); // the tour's smooth scroll
+  {
+    const b = await inPane('#client [data-act="accept"]');
+    const s = await inPane("#seal");
+    expect(b.inside && b.clear && s.inside, `laptop window: at the accept step the seal and the ringed Accept terms button are both in view (button ${JSON.stringify(b)})`);
+  }
+  await lpAct('[data-act="accept"]');
+  await lpAct('[data-act="deposit"][data-index="1"]');
+  await lpAct('[data-act="deliver"][data-index="1"]', true);
+  await lpAct('[data-act="approve"][data-index="1"]', true);
+  await lp.waitForSelector("#mod-inventory.guide-target");
+  await lp.waitForTimeout(1200);
+  {
+    // The tour rings the whole Inventory card: scrolled up, the card passes under the pane's sticky header, not over it.
+    const over = await lp.evaluate(() => {
+      const pane = document.querySelector("#client");
+      pane.scrollTop += 120;
+      const h = document.querySelector(".erp-head").getBoundingClientRect();
+      const m = document.querySelector("#mod-inventory").getBoundingClientRect();
+      const el = document.elementFromPoint(m.left + 40, h.top + h.height / 2);
+      return { covered: m.top < h.bottom && m.bottom > h.top, header: !!el?.closest(".erp-head") };
+    });
+    expect(over.covered && over.header, `laptop window: the pane's sticky header stays above the ringed module (${JSON.stringify(over)})`);
+  }
+  // Expired terms: the one button that works is in view too.
+  await lp.locator('.tb-right [data-act="setup"]').click();
+  await lp.locator('dialog [type="submit"]').click();
+  await lp.waitForFunction(() => window.__ptr.snap() && !window.__ptr.snap().accepted && !document.querySelector("#overlay:not([hidden])"), null, { timeout: 15000 });
+  await lp.evaluate(() => { window.__ptr.chain.advance(400); return window.__ptr.refresh(); });
+  await lp.waitForSelector('[data-act="repropose"].guide-target');
+  await lp.waitForTimeout(1200);
+  {
+    // Scrolled back to the seal, as someone reading the card from its top would have it.
+    await lp.evaluate(() => document.querySelector("#client .accept").scrollIntoView({ block: "start" }));
+    const r = await inPane('#client [data-act="repropose"]');
+    expect(r.inside && r.clear, `laptop window: with expired terms, reading the card from its top keeps Propose the terms again in view (${JSON.stringify(r)})`);
+  }
+  // More: the way from the demo to the source.
+  await lp.locator(".tb-more > summary").click();
+  const gh = lp.locator(`.tb-menu a[href="${REPO}"]`);
+  expect((await gh.count()) === 1 && (await gh.isVisible()) && (await gh.getAttribute("target")) === "_blank" && /noopener/.test((await gh.getAttribute("rel")) ?? ""), "More links to the source on GitHub, in a new tab");
+  await lp.close();
+}
 
 expect(errors.length === 0, `no page errors ${errors.join(" | ")}`);
 await browser.close();
