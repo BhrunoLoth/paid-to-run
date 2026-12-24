@@ -191,7 +191,9 @@ function renderGuide(): void {
     const mod = ["wait", "grace", "pay-inventory"].includes(step.id) ? document.querySelector<HTMLElement>("#mod-inventory") : null;
     if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
     else if (mod) showBoth(mod, target);
-    else target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // The first screen reads from its title down: in a short window, centering its button
+    // would push the title out of sight, so scroll only as far as the button needs.
+    else target?.scrollIntoView({ block: target.closest("#overlay") ? "nearest" : "center", behavior: "smooth" });
   }
 }
 

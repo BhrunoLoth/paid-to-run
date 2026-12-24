@@ -10,6 +10,7 @@ A software vendor and a business client sign the deal once, milestone by milesto
 
 **Check it in 60 seconds**
 
+- **Open the demo, nothing to install:** [bhrunoloth.github.io/paid-to-run](https://bhrunoloth.github.io/paid-to-run/). Click **New demo agreement** (about 20 seconds on testnet) and follow the guide; [with `?mock=1`](https://bhrunoloth.github.io/paid-to-run/?mock=1) the same page runs without a network.
 - **The real case, replayed on testnet** (with the vendor's own test keys and a demo token): [the congress agreement](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ). One module was paid in full, the other was delivered and never paid. [The same case paid in Circle's testnet USDC](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M).
 - **Ask it what the software may do** (Node 22.12+, no Rust needed). Expected: `stream: perpetual (chain)`, `support: readonly (chain)`. A line ending in `(offline)` with exit code 3 means testnet RPC wasn't reached: that is the SDK's offline rule, not the chain's answer.
 
@@ -17,7 +18,7 @@ A software vendor and a business client sign the deal once, milestone by milesto
   cd sdk && npm ci && npm run build
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
-- **Run the demo:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement** (about 20 seconds on testnet). Add `?mock=1` to run it without a network.
+- **Run the demo locally:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement**. Add `?mock=1` to run it without a network.
 - **Three more ways to ask the same question:** an API in front of the module answers a write with [HTTP 402 Payment Required](#http-402-payment-required); [another contract](#on-chain-too-a-contract-that-follows-the-payment) refuses the write on chain, with no server in between; and `paid-to-run inspect` / `statement` [check an agreement before signing and print its receipt or payment notice](#before-signing-and-after-inspect-and-statement).
 
 How it works:
