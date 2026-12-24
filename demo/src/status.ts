@@ -32,6 +32,17 @@ export function reviewEndsIfPaidAt(m: Milestone, now: number): number {
   return reviewEnds({ ...m, depositedAt: now });
 }
 
+/**
+ * For a delivery whose deposit is still missing after the grace period: what paying now means for
+ * the review. The vendor's card and the client's row say it in the same words.
+ */
+export function lateDepositNote(m: Milestone, now: number): string | null {
+  if (m.deliveredAt === 0 || m.depositedAt !== 0 || now <= m.terms.due + m.terms.grace) return null;
+  return now < reviewEndsIfPaidAt(m, now)
+    ? "The review window is already running: paying late doesn't restart it."
+    : "The review window of this delivery is over: a deposit made now goes to the vendor without a new review.";
+}
+
 /** Days a dispute may stay open before the half split: 30, or 60 when the terms name a mediator. */
 export const disputeDays = (hasMediator: boolean) => disputePeriod(hasMediator) / 86_400;
 
@@ -106,11 +117,8 @@ export function nextStep(m: Milestone, accepted: boolean, now: number, amount: s
     return "Delivery deadline missed: deliver now, or the client may take the deposit back.";
   }
   if (delivered) {
-    const deposit = `Next: the client deposits ${amount}.`;
-    if (now <= m.terms.due + m.terms.grace) return `${deposit} The review starts then.`;
     // Past the grace period the window no longer waits for the deposit (see `reviewEnds`).
-    if (now < reviewEndsIfPaidAt(m, now)) return `${deposit} The review window is already running: paying late doesn't restart it.`;
-    return `${deposit} The review window of this delivery is over: a deposit made now goes to the vendor without a new review.`;
+    return `Next: the client deposits ${amount}. ${lateDepositNote(m, now) ?? "The review starts then."}`;
   }
   return `Next: the client deposits ${amount} and you deliver, in either order.`;
 }

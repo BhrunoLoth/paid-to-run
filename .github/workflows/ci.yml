@@ -90,7 +90,7 @@ jobs:
       - run: npm run check:rules
         working-directory: demo
   # The whole demo clicked through in mock mode, plus the testnet path's failure
-  # modes with the network cut: 145 checks, screenshots kept as an artifact.
+  # modes with the network cut: 150 checks, screenshots kept as an artifact.
   walkthrough:
     runs-on: ubuntu-latest
     steps:

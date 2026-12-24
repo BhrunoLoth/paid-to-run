@@ -38,10 +38,10 @@ await idle();
 
 expect((await accessOf("inventory")) === "Active", "inventory starts Active");
 await shot(); // 1 Active
-await clock(200);
+await clock(100); // past inventory's due date (90 s in the demo), inside its grace period (60 s)
 expect((await accessOf("inventory")) === "Grace", "Grace after the due date");
 await shot(); // 2 Grace
-await clock(200);
+await clock(60); // past the grace period
 expect((await accessOf("inventory")) === "ReadOnly", "ReadOnly after grace");
 await shot(); // 3 ReadOnly
 await page.locator('[data-act="deposit"][data-index="0"]').click();

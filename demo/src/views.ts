@@ -4,7 +4,7 @@ import { ASSET_CODE, DEMO_DUE, DEMO_GRACE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
-import { disputeDays, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, type Phase } from "./status";
+import { disputeDays, lateDepositNote, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, type Phase } from "./status";
 import type { AccessInfo, AccessState, CodeSeal, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
@@ -477,6 +477,9 @@ function billing(v: ViewState): string {
       const deposited = m.depositedAt !== 0;
       const delivered = m.deliverable !== null;
       const open = !st.closed;
+      // Paying late doesn't reopen a review: the client reads that before the Deposit button, not after.
+      const late = open ? lateDepositNote(m, v.now) : null;
+      const lateEnd = late ? reviewEndsIfPaidAt(m, v.now) : 0;
       const acts = !s.accepted
         ? ""
         : [
@@ -489,7 +492,7 @@ function billing(v: ViewState): string {
         <div class="bill-mod"><b>${esc(m.terms.module)}</b><span class="num">${tok(m.terms.amount)}</span></div>
         <div class="bill-st">${st.label}${st.until ? ` <span class="muted">${st.untilLabel} ${cd(st.until)}</span>` : ""}${
           m.deliverable && open ? `<code class="hash" title="${m.deliverable}">${short(m.deliverable, 6, 4)}</code>` : ""
-        }</div>
+        }${late ? `<span class="bill-late">${late}${v.now < lateEnd ? ` <span class="muted">${cd(lateEnd)} left</span>` : ""}</span>` : ""}</div>
         ${acts ? `<div class="bill-acts">${acts}<span class="signs-as">signs as Client</span></div>` : ""}
       </div>`;
     })
