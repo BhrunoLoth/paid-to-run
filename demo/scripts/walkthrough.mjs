@@ -15,6 +15,8 @@ mkdirSync(out, { recursive: true });
 /** The repository, and the real case recorded on testnet: the demo links to both. */
 const REPO = "https://github.com/BhrunoLoth/paid-to-run";
 const CONGRESS = JSON.parse(readFileSync(new URL("../../deployments/testnet-congress.json", import.meta.url), "utf8")).agreement;
+/** Where the demo is hosted: the address its link preview (Open Graph) has to name. */
+const HOSTED = "https://bhrunoloth.github.io/paid-to-run/";
 
 const expect = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exitCode = 1; } else console.log("ok:", msg); };
 
@@ -77,6 +79,21 @@ await page.evaluate(() => localStorage.clear());
 await page.goto(`${base}?mock=1`);
 await expectGuide("Create a demo agreement", "setup:", "first step points at New demo agreement");
 await shot("01-setup");
+// The link preview: what a chat or a social network shows when the demo's address is pasted.
+{
+  const og = await page.evaluate(async () => {
+    const meta = (k) => document.querySelector(`meta[property="${k}"], meta[name="${k}"]`)?.getAttribute("content") ?? "";
+    const img = new Image();
+    img.src = "og.png"; // the file this build serves next to the page
+    await img.decode().catch(() => {});
+    return { title: meta("og:title"), description: meta("og:description"), url: meta("og:url"), image: meta("og:image"), card: meta("twitter:card"), served: `${img.naturalWidth}x${img.naturalHeight}` };
+  });
+  expect(
+    og.title.length > 0 && og.description.length > 0 && og.url === HOSTED && og.image === `${HOSTED}og.png` && og.card === "summary_large_image",
+    `link preview: the page gives chats and social networks a title, a description, its address and a picture (got ${og.card || "no card"}, ${og.image || "no picture"})`,
+  );
+  expect(og.served === "1200x630", `link preview: this build serves that picture, 1200×630 (got ${og.served})`);
+}
 
 await click('.overlay [data-act="setup"]');
 await page.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
