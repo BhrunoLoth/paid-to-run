@@ -4,7 +4,7 @@ import { ASSET_CODE, DEMO_DUE, DEMO_GRACE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
-import { disputeDays, milestoneStatus, nextStep, reviewEnds, type Phase } from "./status";
+import { disputeDays, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, type Phase } from "./status";
 import type { AccessInfo, AccessState, CodeSeal, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
@@ -145,6 +145,8 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
   const deposited = m.depositedAt !== 0;
   const delivered = m.deliveredAt !== 0;
   const reviewEnd = deposited && delivered ? reviewEnds(m) : 0;
+  // Delivered, and the deposit still missing after the grace period: the window no longer waits for it.
+  const lateEnd = delivered && !deposited && v.now > graceEnd ? reviewEndsIfPaidAt(m, v.now) : 0;
   const access = s.access[t.module];
 
   const paid = m.released
@@ -174,7 +176,9 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
           : v.now < reviewEnd
             ? "Closed early"
             : `Ended ${when(reviewEnd)}`
-        : `${fmtDuration(t.review)}, not started`,
+        : lateEnd
+          ? `<span title="Counted from the delivery or the end of the grace period, whichever came last: a late deposit doesn't restart it">${v.now < lateEnd ? `${cd(lateEnd)} left` : `Ended ${when(lateEnd)}`}</span>`
+          : `${fmtDuration(t.review)}, not started`,
     ),
     field(
       "Dispute",
@@ -191,17 +195,23 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
   // The button that moves the milestone forward now is the primary one.
   const releaseAt = m.disputedAt ? m.disputedAt + disputePeriod(hasMed) : reviewEnd;
   const releaseReady = deposited && delivered && v.now >= releaseAt;
+  const days = disputeDays(hasMed);
   const releaseWait = !deposited
     ? "Waiting for the client's deposit"
     : m.disputedAt
-      ? `Disputed: opens ${disputeDays(hasMed)} days after the dispute, then splits in half`
+      ? `Disputed: opens ${days} days after the dispute, then splits in half`
       : "Opens when the review window ends";
+  // A disputed delivery can't be released in full any more: the same call now splits the deposit in half.
+  const releaseLabel = m.disputedAt ? `Split in half (after ${days} days)` : "Release payment (after review)";
+  const releaseTitle = m.disputedAt
+    ? `Anyone can send this ${days} days after a dispute nobody settled${hasMed ? " or ruled on" : ""}`
+    : "Anyone can send this once the review window ends";
   const actions = open
     ? [
         s.accepted ? btn(v, "deliver", delivered ? "Deliver a fix" : "Deliver", { index: i, role: "vendor", kind: releaseReady || (delivered && !m.disputedAt) ? "" : "primary" }) : "",
         !deposited ? btn(v, "extend", "Extend due", { index: i, role: "vendor" }) : "",
         delivered
-          ? btn(v, "release", "Release payment (after review)", { index: i, role: "any", kind: releaseReady ? "primary" : "", title: "Anyone can send this once the review window ends", wait: releaseReady ? undefined : releaseWait }) +
+          ? btn(v, "release", releaseLabel, { index: i, role: "any", kind: releaseReady ? "primary" : "", title: releaseTitle, wait: releaseReady ? undefined : releaseWait }) +
             (!releaseReady && deposited ? `<span class="btn-wait">opens in ${cd(releaseAt, "now")}</span>` : "")
           : "",
         deposited ? btn(v, "settle", "Split by agreement (both sign)", { index: i, role: "both", title: "Vendor and client both sign one split" }) : "",
@@ -210,7 +220,9 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
   const help = open
     ? [
         delivered
-          ? `<b>Release payment</b>: anyone can send it once the review window ends without a dispute, or ${disputeDays(hasMed)} days after one (then it splits in half).`
+          ? m.disputedAt
+            ? `<b>Split in half</b>: anyone can send it ${days} days after the dispute if nobody settled${hasMed ? " or ruled" : ""}. Half goes to the vendor and half back to the client.`
+            : `<b>Release payment</b>: anyone can send it once the review window ends without a dispute, or ${days} days after one (then it splits in half).`
           : "",
         deposited ? "<b>Split by agreement</b>: vendor and client both sign how the deposit is divided, and the milestone closes." : "",
       ].filter(Boolean)
@@ -245,7 +257,7 @@ function mediatorBox(v: ViewState, m: Milestone, i: number, mediator: string): s
   const left = m.disputedAt + disputePeriod(true);
   return `<section class="med" aria-label="Mediator">
     <header class="med-head">${icon.scale}<b>Mediator</b><span class="muted">neutral, named in the terms</span><code title="${mediator}">${short(mediator, 4, 4)}</code></header>
-    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half and the module stays read-only${
+    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half and the module turns read-only${
       v.now < left ? ` (in ${cd(left)})` : ""
     }.</p>
     <div class="actions">${btn(v, "mediate", "Mediator decides…", { index: i, role: "mediator" })}<span class="signs-as">signs as Mediator</span></div>
@@ -496,9 +508,14 @@ function billing(v: ViewState): string {
             hasMed ? `<code title="${s.parties.mediator}">${short(s.parties.mediator!, 4, 4)}</code>, who decides a dispute` : "none"
           }), so a different deal can't be signed by mistake.</p>${
             expired
-              ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The demo's clocks are short on purpose. The vendor can extend the due date, or propose the same terms again.</p><div class="bill-acts"><button class="btn primary" data-act="repropose">Propose the terms again</button></div>`
+              ? `<p class="bad">These terms expired: a due date and its grace already passed, so the contract refuses them. The demo's clocks are short on purpose. The vendor can extend the due date, or propose the same terms again.</p>`
               : ""
-          }<div class="bill-acts">${btn(v, "accept", "Accept terms", { role: "client", kind: "primary" })}<span class="signs-as">signs as Client</span></div></div>`
+          }<div class="bill-acts">${
+            expired
+              ? // The contract would refuse an accept now (TermsExpired): the button that works comes first, and Accept says why it is off.
+                `<button class="btn primary" data-act="repropose">Propose the terms again</button>${btn(v, "accept", "Accept terms", { role: "client", wait: "These terms expired: the contract refuses them" })}`
+              : `${btn(v, "accept", "Accept terms", { role: "client", kind: "primary" })}<span class="signs-as">signs as Client</span>`
+          }</div></div>`
     }
     ${owed > 0n ? `<div class="owed">${tok(owed)} is waiting for you. ${btn(v, "withdraw-client", "Withdraw", { role: "any" })}</div>` : ""}
     <div class="bill-rows">${rows}</div>

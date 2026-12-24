@@ -383,7 +383,8 @@ function describe(a: Action, s: Snapshot): { actor: string; label: string } {
     case "refund":
       return { actor: "Client", label: `Refund ${mod} deposit` };
     case "release":
-      return { actor: "Anyone", label: `Release ${mod} payment` };
+      // On a disputed delivery the same call is the half split, not a payment in full.
+      return { actor: "Anyone", label: s.milestones[a.index]?.disputedAt ? `Split ${mod} in half` : `Release ${mod} payment` };
     case "extend":
       return { actor: "Vendor", label: `Extend ${mod} due to ${fmtDate(a.newDue)}` };
     case "settle":
@@ -491,8 +492,8 @@ function disputeDialog(index: number): void {
   dialog({
     title: `Dispute the ${m.terms.module} delivery`,
     body: med
-      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half and the module stays read-only.</p>`
-      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half (the module stays read-only).</p>`,
+      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half and the module turns read-only.</p>`
+      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half (the module turns read-only).</p>`,
     submit: "Sign and dispute",
     danger: true,
     onSubmit: () => {

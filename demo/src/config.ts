@@ -1,5 +1,10 @@
 import { Networks } from "@stellar/stellar-sdk";
 
+/** Where the source lives: the demo's way back to the code and the README. */
+export const REPO_URL = "https://github.com/BhrunoLoth/paid-to-run";
+/** The real case recorded on testnet (deployments/testnet-congress.json): the closing card opens it in this same page. */
+export { agreement as CONGRESS_AGREEMENT } from "../../deployments/testnet-congress.json";
+
 /** Stellar testnet only. The demo never touches mainnet. */
 export const NETWORK = {
   name: "testnet",
