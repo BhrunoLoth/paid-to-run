@@ -170,6 +170,13 @@ body.no-agreement .pane > :not(.pane-head):not(.erp-head) { opacity: .5; }
 .setup .lede { font-size: 16.5px; color: #c5cede; max-width: 60ch; }
 .setup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 22px; }
 .setup .fine { color: var(--v-muted); font-size: 13px; max-width: 64ch; }
+/* A short window (a laptop at 150% zoom leaves about 550px): tighter, so the title and
+   the first button fit above the activity log without scrolling. */
+@media (max-height: 640px) and (min-width: 1001px) {
+  .setup { padding: 14px 40px; }
+  .setup h1 { font-size: 30px; margin-bottom: 10px; }
+  .setup-actions { margin: 18px 0 16px; }
+}
 .setup-err { color: var(--ro); margin: 8px 0 14px; }
 .setup-steps { list-style: none; padding: 0; margin: 0 0 22px; display: grid; gap: 9px; }
 .setup-steps li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start; color: var(--v-muted); }
