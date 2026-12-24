@@ -53,6 +53,29 @@ It isn't just us:
 
 Billing platforms can tell the software what was paid (Stripe Entitlements does), but the vendor controls them, so the client has no protection from a vendor who controls the software. Escrow services protect the money but tell the software nothing. paid-to-run puts both in one contract that both sides can read.
 
+## What vendors told us so far
+
+As of 22 December 2026: **three complete answers, all from direct conversations, and none from the form.** That is a signal, not proof of demand. All three agreed in writing to be quoted anonymously, and at least two are personal contacts of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here.
+
+| | Professional at a technology company | Owner of a design agency | Owner of an agency outside software |
+|---|---|---|---|
+| Clients paying late or disappearing? | "Yes, many." On a project of R$ 80 thousand a month, the client was slow to pay and the project stopped | Yes, but mild: about 15 days late, renegotiated into instalments. It cost more time talking than money | Not in the last 12 months. Years ago, a client didn't pay a tax due in the client's state and the agency had to pay it |
+| Protection today | Down payment, contract, switching the system off | Contract (sometimes agreed over WhatsApp) and "unplugging" what was delivered | Holding back the delivery |
+| Would use it? | Yes, "a very good idea" | Yes, if the client can pay in instalments and both sides are sure the project goes on | Yes, if almost all of what they deliver were digital |
+| Fair price | 1% to 1.5% of the volume | Pay per use, around 5%, like a card machine; a subscription ties you down and is cancelled in a month with no project | A percentage in tiers by project size (up to 10k, 50k, 100k and so on); a subscription might suit agencies but is harder to manage |
+
+**What supports the idea.** Two of the three have had clients pay late. All three protect themselves with the delivery itself: two switch off what they delivered, one holds it back. That is the one-sided leverage this project replaces with rules both sides sign.
+
+**What goes against our plan, or isn't solved.**
+
+- **Price.** All three suggested a percentage; we had planned one flat price and a subscription. We now plan a fixed price by project size, which is closer to what they asked for but still not a percentage ([How it makes money](#how-it-makes-money)).
+- **Severity.** For the design agency the late payment was an annoyance, not a loss, and the third person had no late client in the last year.
+- **Digital deliveries only.** The third person would use it only if their work were almost all digital. That is a real limit: a physical product can't turn read-only, so outside software only the escrow would be left.
+- **Instalments.** Milestones are instalments agreed up front, and the vendor can give more time (`extend`), but an overdue milestone can't be split into smaller payments: each one is deposited whole.
+- **Digital dollars.** A sales contact at another company answered only how it gets paid from abroad: mostly PayPal, then card and bank transfer. We don't count that as validation. It points to an adoption barrier: nobody we heard from mentioned being paid in digital dollars today.
+
+**Response rate.** About 18 direct messages to companies brought that one partial reply and no complete answer. A LinkedIn post, a TabNews post, a WhatsApp group of agency owners and developers, and the public form brought none. This was the week before Christmas, and only one-to-one conversations worked. Answers that arrive by 27 December will be added here, including the ones that disagree.
+
 ## Who it's for
 
 Small software houses and studios (5 to 50 people) that sell custom systems or vertical SaaS by milestones (up to 32 per agreement; a monthly fee can be one milestone per month), especially to clients in other countries, where USDC on Stellar settles in seconds and no court is close to both sides. Business-to-business only.
@@ -77,7 +100,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
-| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (126 scripted checks). The mock's rules are not trusted by eye: they are replayed against what the real contract did on 822 recorded calls ([conformance/](conformance/README.md)). Signs with throwaway test keys kept in the browser by default. The client can connect their own Varial wallet (formerly Freighter) instead: that path was run on testnet with a scripted signer standing in for the extension ([external-signer.mjs](demo/scripts/external-signer.mjs)); the run with the extension itself is a manual check that has not been made yet |
+| [Web demo](demo): vendor and client side by side, two modules changing state live; creates its own testnet agreement from the browser, no backend | current version walked through on testnet (accept, deposit, deliver, approve, grace, read-only, editing back after payment, deposit with no balance, two tabs sending at once, resume after reload, open by ID, mediator ruling); the forced half split (after 30 days, 60 with a mediator) is checked in mock mode only (126 scripted checks). The mock's rules are not trusted by eye: they are replayed against what the real contract did on 822 recorded calls ([conformance/](conformance/README.md)). Signs with throwaway test keys kept in the browser by default. The client can connect their own Varial wallet (formerly Freighter) instead: that path was run on testnet with a scripted signer standing in for the extension ([external-signer.mjs](demo/scripts/external-signer.mjs)). With the extension itself it was checked by hand once: on 23 December 2026 the author ran the whole tour on testnet in Chrome on Windows, the wallet signed the client's actions, a request declined in the wallet sent nothing, and with the wallet set to mainnet the demo refused to start. That is one run by one person, with no recording in this repository |
 | The congress case paid in Circle's testnet USDC, same contract code (`189efe73…`) | done: [agreement](https://stellar.expert/explorer/testnet/contract/CACEILVZPE3RBVY32CARD7YSYIZOLSZGXJVJ7IYP76LYIIV5PJ4A422M), 4.00 USDC deposited and released to the vendor, `support` read-only; hashes in [deployments/testnet-congress-usdc.json](deployments/testnet-congress-usdc.json) |
 | [Example contract `points`](#on-chain-too-a-contract-that-follows-the-payment): a Soroban module whose writes ask the agreement | done as an example, 5 unit tests against the real agreement contract; on testnet [one instance follows `stream`](https://stellar.expert/explorer/testnet/contract/CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2CMRLS) (writes, `paid_for_good` true) and [one follows `support`](https://stellar.expert/explorer/testnet/contract/CAZBLRKTAV2OF4TWK3MVIBYI533LZ6SAA234WUOS2QS7BKDTIRZ4ZWEG) (writes refused with #402); not covered by the reviews in AUDIT.md |
 | Earlier deployments of the first contract version | [deployments/archive](deployments/archive) |
@@ -243,9 +266,22 @@ Exit codes: 0 nothing overdue, 7 something is overdue, 6 not the published code 
 
 ## How it makes money
 
-The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house at a **flat price**, a monthly subscription or a fixed fee per agreement, **never a percentage of the project**. A percentage is exactly what pushes two parties who already know each other to close the deal outside a platform; a flat price costs the same whether the project is worth R$ 5 thousand or R$ 500 thousand. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
+The contract takes no fee: every token deposited goes to the vendor, back to the client, or to whoever the mediator or both sides decide. The business is the service around it, charged to the software house **per agreement, with no subscription**: no project, no bill. A mediator's fee, when there is one, is agreed between the parties in the master agreement.
 
-Planned launch price, not on sale yet and still being validated with software houses: **R$ 390 per agreement, or R$ 990 a month for up to 10 active agreements.** On a R$ 30 thousand project that is 1.3%, and it stays R$ 390 on a R$ 300 thousand one. For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
+Planned prices, not on sale yet and **still being validated**: one fixed price per agreement, set by the size of the project.
+
+| Agreement's total value | Price per agreement | As a share of the project |
+|---|---|---|
+| Up to R$ 10 thousand | R$ 190 | 1.9% at R$ 10 thousand, 3.8% at R$ 5 thousand |
+| Up to R$ 50 thousand | R$ 390 | 1.3% at R$ 30 thousand |
+| Up to R$ 100 thousand | R$ 790 | 0.8% at R$ 100 thousand |
+| Above R$ 100 thousand | R$ 1,490 | 0.5% at R$ 300 thousand |
+
+- **Why tiers.** All three people who [answered in full](#what-vendors-told-us-so-far) suggested a price that grows with the project, and one described these size bands. A fixed price inside each band keeps the bill known before signing. The bands come from that answer; the amounts are ours, and nobody has agreed to pay them yet.
+- **What we rule out: a high, uncapped percentage.** It pushes two parties who already know each other to close the deal outside the tool.
+- **What we dropped: a monthly subscription.** Nobody preferred one, one person said it gets cancelled in the first month without a project, and another that it is harder to manage.
+
+For comparison, [Escrow.com](https://www.escrow.com/fee-calculator) charges 2.4% to 2.6% to hold amounts up to US$ 50,000, and only holds the money.
 
 ## Why Stellar
 
@@ -276,7 +312,7 @@ paid-to-run doesn't find clients or freelancers. It's for a software house and a
 | Today | What goes wrong | What paid-to-run changes |
 |---|---|---|
 | A contract with a down payment, then collections and court | Small debts cost more to collect than they're worth; the client has no guarantee the work comes | The money is committed before work starts; an unpaid module restricts itself; nobody goes to court over a small milestone |
-| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No percentage of the project and no platform in the middle; disputes go to a mediator the two choose |
+| A marketplace: [Workana](https://help.workana.com/hc/en-us/articles/360041235874), [Upwork](https://www.upwork.com/resources/is-upwork-free) | A cut of every project (Workana: 20% of the first US$300 a client pays the freelancer, then 10%, then 5% above US$3,000, plus 4.5% from the client; Upwork: 0% to 15% from the freelancer plus client fees), so parties that already know each other close the deal outside | No marketplace cut and no platform in the middle; disputes go to a mediator the two choose |
 | The vendor's own kill switch in the software | The client must trust the vendor not to switch it off unfairly, and switching off a client's system can be unlawful | Restriction follows public rules both signed: grace first, read-only, never deleting or withholding data, and the client's money is protected too |
 
 Fees and dispute rules checked on 19 December 2026 in each project's own docs or README.
