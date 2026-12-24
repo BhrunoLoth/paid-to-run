@@ -46,6 +46,29 @@ const msOf = (i) => page.evaluate((i) => { const m = window.__ptr.snap().milesto
 const balances = () => page.evaluate(() => { const b = window.__ptr.snap().balances; return { vendor: String(b.vendor), client: String(b.client), contract: String(b.contract) }; });
 const nextOf = (i) => page.locator(`.ms[data-ms="${i}"] .next`).innerText();
 const reviewField = (i) => page.locator(`.ms[data-ms="${i}"] .f`, { hasText: "Review window" }).locator("dd").innerText();
+/** The client's own row for milestone `i`, in the billing card. */
+const billOf = (i) => page.locator(".bill-row").nth(i).innerText();
+/**
+ * Window widths, from 340 to 1000 px, at which the More menu would open past the window's edge.
+ * Below 1000 px the bar wraps and More can land alone on a row, for a band of widths about as
+ * wide as the button itself (62 px): sampling every 12 px doesn't step over one.
+ */
+const menuCutAt = async (pg) => {
+  const cut = [];
+  for (let width = 340; width <= 1000; width += 12) {
+    await pg.setViewportSize({ width, height: 812 });
+    const m = await pg.evaluate(() => new Promise((done) => {
+      document.querySelector(".tb-more").open = true;
+      requestAnimationFrame(() => {
+        const r = document.querySelector(".tb-menu").getBoundingClientRect();
+        done({ left: r.left, right: r.right, width: innerWidth });
+      });
+    }));
+    if (m.left < 0 || m.right > m.width) cut.push(width);
+  }
+  await pg.evaluate(() => { document.querySelector(".tb-more").open = false; });
+  return cut;
+};
 const U = 10_000_000n;
 const dlgSubmit = async () => { await page.waitForSelector("dialog[open]"); await click('dialog [type="submit"]'); await idle(); };
 const deliver = async (i) => { await click(`[data-act="deliver"][data-index="${i}"]`); await dlgSubmit(); };
@@ -250,6 +273,10 @@ expect(yBill < yInv, "mobile: the billing card comes before the modules");
 expect(!(await page.locator("#mod-inventory th.c-sku").isVisible()) && !(await page.locator("#mod-inventory th.c-metal").isVisible()), "mobile: SKU and Metal columns hidden");
 await page.screenshot({ path: `${out}/13-mobile.png`, fullPage: true });
 console.log("shot 13-mobile");
+{
+  const cut = await menuCutAt(page);
+  expect(cut.length === 0, `narrow windows: the More menu opens inside the window from 340 to 1000 px wide, sampled every 12 px${cut.length ? ` (cut at ${cut.join(", ")})` : ""}`);
+}
 await page.setViewportSize({ width: 1440, height: 900 });
 
 // The mediator rules: any split, signed by the mediator alone; the restriction lifts
@@ -390,8 +417,10 @@ await deliver(0);
 const inGrace = /The review starts then/.test(await nextOf(0)) && /not started/.test(await reviewField(0));
 await clock(160); // past inventory's due date (90 s) and grace (60 s): the window counts from the end of grace
 expect(inGrace && /review window is already running: paying late doesn't restart it/.test(await nextOf(0)) && /left/.test(await reviewField(0)), "a delivery waiting for its deposit: inside the grace period the review starts with the deposit; after it, the window is already running");
+expect(/review window is already running: paying late doesn't restart it\.\s*\d+:\d\d left/.test(await billOf(0)), "the client's row says it too, next to the Deposit button: the review window is already running, with the time left");
 await clock(100); // past due + grace + review (90 s)
 const overText = /review window of this delivery is over: a deposit made now goes to the vendor without a new review/.test(await nextOf(0)) && /^Ended/.test(await reviewField(0));
+expect(/review window of this delivery is over: a deposit made now goes to the vendor without a new review/.test(await billOf(0)), "once that window is over, the client's row says a deposit made now gets no new review");
 await click('[data-act="deposit"][data-index="0"]');
 await idle();
 const releaseOn = !(await page.locator('[data-act="release"][data-index="0"]').isDisabled());
@@ -416,6 +445,7 @@ expect((await accessOf("stream")) === "Perpetual" && (await accessOf("support"))
 expect(/No mediator/.test(await page.locator(".deal-med").innerText()), "congress case (no mediator) renders with 'No mediator'");
 expect(await page.locator('[data-act="mine"]').isVisible(), "an agreement opened by ID offers 'Back to my agreement'");
 expect(/a deposit made now goes to the vendor without a new review/.test(await nextOf(1)) && /^Ended/.test(await reviewField(1)), "congress case: support was delivered and never paid, so a deposit now gets no new review");
+expect(/a deposit made now goes to the vendor without a new review/.test(await billOf(1)), "congress case: the client's row for support says the same");
 expect(await page.locator('[data-act="approve"], [data-act="deposit"]').first().isDisabled({ timeout: 2000 }).catch(() => true), "opened by ID: client actions are view only");
 await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
 await shot("14-congress-by-id", 300);
@@ -616,6 +646,11 @@ if (process.env.OFFLINE_CHECK !== "0") {
   await p3.locator('.tb-menu [data-act="keys"]').click();
   expect((await p3.locator("dialog").innerText()).includes(OWN), "the Keys dialog shows the full ID of the visitor's own agreement");
   expect(/mediator\s+G[A-Z2-7]{55}/i.test(await p3.locator("dialog").innerText()), "the Keys dialog lists the mediator key");
+  {
+    // The bar has no mock clock here, so More wraps at other widths (most phones).
+    const cut = await menuCutAt(p3);
+    expect(cut.length === 0, `narrow windows, testnet mode: the More menu opens inside the window from 340 to 1000 px wide, sampled every 12 px${cut.length ? ` (cut at ${cut.join(", ")})` : ""}`);
+  }
   await p3.close();
 
   // A contract that answers, but isn't an agreement: a plain message, not a raw HostError.

@@ -429,6 +429,7 @@ body.no-agreement .pane > :not(.pane-head):not(.erp-head) { opacity: .5; }
 .bill-st { font-size: 13px; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; color: var(--tone); padding-top: 1px; }
 .tone-neutral .bill-st { color: var(--c-text); }
 .bill-st .muted .cd { color: var(--c-text); font-variant-numeric: tabular-nums; }
+.bill-late { flex-basis: 100%; color: var(--c-text); }
 .bill-acts { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .client .signs-as { border-color: var(--c-line); color: var(--c-muted); }
 .accept .bill-acts { grid-column: auto; }
@@ -542,6 +543,7 @@ section.guide-target { border-radius: var(--r-l); }
   .topbar { flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 10px; }
   .tb-info { flex-basis: 100%; order: 3; flex-wrap: wrap; white-space: normal; }
   .tb-right { flex-wrap: wrap; flex: 1 1 100%; }
+  .tb-more { margin-left: auto; } /* More ends its row: wrapped alone to the left edge, its menu (anchored right) would open off-screen */
   .table-wrap { overflow-x: auto; }
   .erp-head { flex-wrap: wrap; gap: 10px; }
   .erp-head .keyline, .pane-head .keyline { display: none; }
