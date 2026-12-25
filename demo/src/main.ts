@@ -10,6 +10,7 @@ import { MockChain } from "./mock";
 import { download, inventoryCsv, loadErp, nextSku, resetErp, salesCsv, saveErp, usd, type ErpData, type Item } from "./erp";
 import { NotAgreementError, UncertainTxError, humanError } from "./errors";
 import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from "./format";
+import { LATE_SPLIT } from "./status";
 import { clearState } from "./store";
 import { connectWallet, type ExternalSigner } from "./wallet";
 import type { AccessState, Action, Role, SetupStep, Snapshot, TxPhase } from "./types";
@@ -165,6 +166,11 @@ function render(): void {
 const GUIDE_KEY = "paid-to-run-demo:guide";
 let guideHidden = localStorage.getItem(GUIDE_KEY) === "hidden";
 let guideAt: string | null = null;
+/**
+ * Below 1000 px (style.css) the page is one long column that scrolls as a whole: the tour card is
+ * at its top and the button it rings can be two screens down, so they can't both be in view.
+ */
+const ONE_COLUMN = window.matchMedia("(max-width: 1000px)");
 
 /** The tour card, and a ring around the button it points at. */
 function renderGuide(): void {
@@ -185,6 +191,12 @@ function renderGuide(): void {
   // Bring the next button into view once per step, not on every poll.
   if (step.id !== guideAt) {
     guideAt = step.id;
+    // One column: the step is read first, and the card's Show me button goes to what it rings (the
+    // setup screen covers the window there, so its own button is already in view).
+    if (ONE_COLUMN.matches && !target?.closest("#overlay")) {
+      box.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
     // Accepting: show the whole card, seal first, rather than centering the button below it.
     const card = step.id === "accept" ? target?.closest<HTMLElement>(".accept") : null;
     // Waiting for grace, read-only and the payment: show the module changing, not just the next button.
@@ -195,6 +207,23 @@ function renderGuide(): void {
     // would push the title out of sight, so scroll only as far as the button needs.
     else target?.scrollIntoView({ block: target.closest("#overlay") ? "nearest" : "center", behavior: "smooth" });
   }
+}
+
+/**
+ * One column: scroll the page to what the tour rings. Each pane's header sticks to the top of the
+ * window there, so the target goes in the middle of what is left below it, or right under it when
+ * it is taller than that.
+ */
+function showRinged(): void {
+  const target = document.querySelector<HTMLElement>(".guide-target");
+  if (!target) return;
+  const head = target.closest(".pane")?.querySelector<HTMLElement>(".pane-head, .erp-head");
+  const taken = (head?.offsetHeight ?? 0) + 12;
+  const r = target.getBoundingClientRect();
+  const spare = Math.max(0, (window.innerHeight - taken - r.height) / 2);
+  window.scrollTo({ top: Math.max(0, window.scrollY + r.top - taken - spare), behavior: "smooth" });
+  // The keyboard goes along: the next Enter is for the ringed button, not for this one, now above the window.
+  if (target.matches("button")) target.focus({ preventScroll: true });
 }
 
 /**
@@ -489,11 +518,17 @@ function disputeDialog(index: number): void {
   const m = snap!.milestones[index];
   const med = !!snap!.parties.mediator;
   const days = disputePeriod(med) / 86_400;
+  // Half paid leaves the module read-only only for work delivered on time (lib.rs, `access`).
+  const late = m.onTime ? "" : ` ${LATE_SPLIT}`;
   dialog({
     title: `Dispute the ${m.terms.module} delivery`,
     body: med
-      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half and the module turns read-only.</p>`
-      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half (the module turns read-only).</p>`,
+      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half${
+          m.onTime ? " and the module turns read-only" : ""
+        }.${late}</p>`
+      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half${
+          m.onTime ? " (the module turns read-only)" : ""
+        }.${late}</p>`,
     submit: "Sign and dispute",
     danger: true,
     onSubmit: () => {
@@ -1004,7 +1039,8 @@ document.addEventListener("click", (ev) => {
   }
   const gd = t.closest<HTMLElement>("[data-guide]");
   if (gd) {
-    setGuideHidden(gd.dataset.guide === "hide" || (gd.dataset.guide === "toggle" && !guideHidden));
+    if (gd.dataset.guide === "go") showRinged();
+    else setGuideHidden(gd.dataset.guide === "hide" || (gd.dataset.guide === "toggle" && !guideHidden));
     return;
   }
   const c = t.closest<HTMLElement>("[data-clock]");
