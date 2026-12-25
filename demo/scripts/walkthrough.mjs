@@ -475,6 +475,21 @@ await page.goto(`${base}?mock=1&preset=congress`);
 await page.waitForFunction(() => window.__ptr.snap()?.modules.includes("support"), null, { timeout: 5000 });
 expect((await accessOf("support")) === "ReadOnly" && (await page.locator(".mod.generic").count()) === 2, "?mock=1&preset=congress opens the congress-like agreement");
 await shot("18-congress-preset");
+// The same page on a small phone: a title, its amount and the access chip don't fit one row, and the page must not grow sideways for them.
+{
+  const wide = [];
+  for (const width of [375, 360]) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.waitForTimeout(200);
+    const w = await page.evaluate(() => document.documentElement.scrollWidth);
+    if (w > width) wide.push(`${w} px at ${width}`);
+  }
+  expect(wide.length === 0, `congress case on a small phone: the page doesn't scroll sideways at 360 and 375 px${wide.length ? ` (it is ${wide.join(", ")})` : ""}`);
+  await page.screenshot({ path: `${out}/18b-congress-360.png`, fullPage: true });
+  console.log("shot 18b-congress-360");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(200);
+}
 
 // A laptop window (1366x768): the client pane is shorter than the accept card.
 {
