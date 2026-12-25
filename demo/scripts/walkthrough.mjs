@@ -403,8 +403,12 @@ await click('[data-act="deposit"][data-index="0"]');
 await idle();
 await deliver(0);
 await expectGuide("The client disputes the delivery", "dispute:0", "inside the review window the tour asks for the dispute");
+const disputeBtn = page.locator('#billing [data-act="dispute"][data-index="0"]');
+const disputeInWindow = await disputeBtn.isVisible();
 await clock(100);
 await expectGuide("The review window ended in silence", "release:0", "after the review window the tour points at Release payment");
+// The contract answers TooLate from the end of the review window on: a button that can't work isn't offered.
+expect(disputeInWindow && (await disputeBtn.count()) === 0 && (await page.locator('#billing [data-act="approve"][data-index="0"]').isVisible()), "the client's row offers Dispute inside the review window and drops it once the window is over; Approve delivery stays");
 await click('[data-act="release"][data-index="0"]');
 await idle();
 await expectGuide("That's the whole deal", null, "a silent release ends the tour");
@@ -424,6 +428,7 @@ expect(/review window of this delivery is over: a deposit made now goes to the v
 await click('[data-act="deposit"][data-index="0"]');
 await idle();
 const releaseOn = !(await page.locator('[data-act="release"][data-index="0"]').isDisabled());
+expect((await page.locator('#billing [data-act="dispute"]').count()) === 0 && (await page.locator('#billing [data-act="approve"][data-index="0"]').isVisible()), "a deposit made after the review window: the client's row offers Approve delivery, not a Dispute the contract would refuse");
 await page.evaluate(() => window.__ptr.send({ fn: "dispute", index: 0 }));
 expect(overText && releaseOn && /too late to dispute/.test(await firstLog()), "after due + grace + review the vendor card says a deposit gets no new review, and the rules agree: release is on at once and a dispute is too late");
 await newAgreement();

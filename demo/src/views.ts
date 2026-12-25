@@ -485,7 +485,8 @@ function billing(v: ViewState): string {
         : [
             open && !deposited ? btn(v, "deposit", `Deposit ${fmtAmount(m.terms.amount)}`, { index: i, role: "client", kind: "primary" }) : "",
             open && delivered && deposited ? btn(v, "approve", "Approve delivery", { index: i, role: "client", kind: "primary" }) : "",
-            open && delivered && deposited && !m.disputedAt ? btn(v, "dispute", "Dispute", { index: i, role: "client" }) : "",
+            // The contract refuses a dispute from the end of the review window on (TooLate): the button goes with the window.
+            open && delivered && deposited && !m.disputedAt && v.now < reviewEnds(m) ? btn(v, "dispute", "Dispute", { index: i, role: "client" }) : "",
             open && deposited && refundable(m, v.now) ? btn(v, "refund", "Refund", { index: i, role: "client", kind: "ghost" }) : "",
           ].join("");
       return `<div class="bill-row tone-${st.tone}">
