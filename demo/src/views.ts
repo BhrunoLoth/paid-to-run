@@ -4,7 +4,7 @@ import { ASSET_CODE, DEMO_DUE, DEMO_GRACE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
 import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
-import { disputeDays, lateDepositNote, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, type Phase } from "./status";
+import { LATE_SPLIT, disputeDays, lateDepositNote, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, termsExpired, type Phase } from "./status";
 import type { AccessInfo, AccessState, CodeSeal, Milestone, Role, SetupStep, Snapshot } from "./types";
 
 export interface ViewState {
@@ -171,11 +171,14 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
     field(
       "Review window",
       reviewEnd
-        ? v.now < reviewEnd && !m.released && !m.refunded
-          ? `${cd(reviewEnd)} left`
-          : v.now < reviewEnd
-            ? "Closed early"
-            : `Ended ${when(reviewEnd)}`
+        ? m.disputedAt
+          ? // A dispute stops silence from paying the vendor: the end of the window no longer decides anything.
+            "Stopped by the dispute"
+          : v.now < reviewEnd && !m.released && !m.refunded
+            ? `${cd(reviewEnd)} left`
+            : v.now < reviewEnd
+              ? "Closed early"
+              : `Ended ${when(reviewEnd)}`
         : lateEnd
           ? `<span title="Counted from the delivery or the end of the grace period, whichever came last: a late deposit doesn't restart it">${v.now < lateEnd ? `${cd(lateEnd)} left` : `Ended ${when(lateEnd)}`}</span>`
           : `${fmtDuration(t.review)}, not started`,
@@ -227,7 +230,7 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
         deposited ? "<b>Split by agreement</b>: vendor and client both sign how the deposit is divided, and the milestone closes." : "",
       ].filter(Boolean)
     : [];
-  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`, hasMed);
+  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`, hasMed, !s.accepted && termsExpired(s.milestones, v.now));
 
   return `
   <article class="ms tone-${st.tone}" data-ms="${i}">
@@ -257,9 +260,9 @@ function mediatorBox(v: ViewState, m: Milestone, i: number, mediator: string): s
   const left = m.disputedAt + disputePeriod(true);
   return `<section class="med" aria-label="Mediator">
     <header class="med-head">${icon.scale}<b>Mediator</b><span class="muted">neutral, named in the terms</span><code title="${mediator}">${short(mediator, 4, 4)}</code></header>
-    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half and the module turns read-only${
+    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half${m.onTime ? " and the module turns read-only" : ""}${
       v.now < left ? ` (in ${cd(left)})` : ""
-    }.</p>
+    }.${m.onTime ? "" : ` ${LATE_SPLIT}`}</p>
     <div class="actions">${btn(v, "mediate", "Mediator decides…", { index: i, role: "mediator" })}<span class="signs-as">signs as Mediator</span></div>
   </section>`;
 }
@@ -276,6 +279,7 @@ export function vendorPane(v: ViewState): string {
   const total = s.milestones.reduce((a, m) => a + m.terms.amount, 0n);
   const received = s.milestones.reduce((a, m) => a + (m.released ? m.paid : 0n), 0n);
   const owed = s.owed.vendor;
+  const expired = !s.accepted && termsExpired(s.milestones, v.now);
   const summary = `
     <section class="deal">
       <div class="deal-row">
@@ -289,10 +293,12 @@ export function vendorPane(v: ViewState): string {
           ? `Mediator <code title="${s.parties.mediator}">${short(s.parties.mediator, 4, 4)}</code> <span class="muted">rules on disputes</span>`
           : `<span class="muted">No mediator: a dispute without a deal splits in half after ${disputeDays(false)} days.</span>`
       }</p>
-      <p class="deal-state ${s.accepted ? "ok" : "warn"}">${
+      <p class="deal-state ${s.accepted ? "ok" : expired ? "bad" : "warn"}">${
         s.accepted
           ? `${icon.check}Client accepted these terms. They can't change now.`
-          : `Proposed. Waiting for the client to accept; until then no module is restricted.`
+          : expired
+            ? `These terms expired before the client accepted: the contract refuses them now. No module is restricted.`
+            : `Proposed. Waiting for the client to accept; until then no module is restricted.`
       }</p>
       ${owed > 0n ? `<div class="owed">A payout of ${tok(owed)} couldn't be sent and waits for you. ${btn(v, "withdraw-vendor", "Withdraw", { role: "any" })}</div>` : ""}
     </section>`;
@@ -470,7 +476,7 @@ function billing(v: ViewState): string {
   const hasMed = !!s.parties.mediator;
   const total = s.milestones.reduce((a, m) => a + m.terms.amount, 0n);
   const vendorName = isShop(s) ? "Northwind Studio" : "the vendor";
-  const expired = !s.accepted && s.milestones.some((m) => m.terms.due + m.terms.grace < v.now);
+  const expired = !s.accepted && termsExpired(s.milestones, v.now);
   const rows = s.milestones
     .map((m, i) => {
       const st = milestoneStatus(m, v.now, hasMed);

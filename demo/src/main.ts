@@ -10,6 +10,7 @@ import { MockChain } from "./mock";
 import { download, inventoryCsv, loadErp, nextSku, resetErp, salesCsv, saveErp, usd, type ErpData, type Item } from "./erp";
 import { NotAgreementError, UncertainTxError, humanError } from "./errors";
 import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from "./format";
+import { LATE_SPLIT } from "./status";
 import { clearState } from "./store";
 import { connectWallet, type ExternalSigner } from "./wallet";
 import type { AccessState, Action, Role, SetupStep, Snapshot, TxPhase } from "./types";
@@ -489,11 +490,17 @@ function disputeDialog(index: number): void {
   const m = snap!.milestones[index];
   const med = !!snap!.parties.mediator;
   const days = disputePeriod(med) / 86_400;
+  // Half paid leaves the module read-only only for work delivered on time (lib.rs, `access`).
+  const late = m.onTime ? "" : ` ${LATE_SPLIT}`;
   dialog({
     title: `Dispute the ${m.terms.module} delivery`,
     body: med
-      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half and the module turns read-only.</p>`
-      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half (the module turns read-only).</p>`,
+      ? `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or the mediator named in the terms decides how to divide it. Without a ruling, after ${days} days it is split in half${
+          m.onTime ? " and the module turns read-only" : ""
+        }.${late}</p>`
+      : `<p>Silence will no longer pay the vendor. The deposit stays in the contract until you approve a delivery, both sides sign a split, or ${days} days pass without a deal and it is split in half${
+          m.onTime ? " (the module turns read-only)" : ""
+        }.${late}</p>`,
     submit: "Sign and dispute",
     danger: true,
     onSubmit: () => {
