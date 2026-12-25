@@ -631,6 +631,97 @@ await shot("18-congress-preset");
   await lp.close();
 }
 
+// A phone (375x667): the page is one long column, so the tour card and the button it rings can't share the screen.
+{
+  const ph = await browser.newPage({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 1 });
+  ph.on("pageerror", (e) => errors.push(String(e)));
+  ph.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  const phIdle = () => ph.waitForFunction(() => !document.querySelector(".btn.is-busy"), null, { timeout: 15000 });
+  const phAct = async (sel, dlg = false) => {
+    await ph.locator(sel).first().click();
+    if (dlg) { await ph.waitForSelector("dialog[open]"); await ph.locator('dialog [type="submit"]').click(); }
+    await phIdle();
+    await ph.waitForTimeout(1200); // the tour's smooth scroll
+  };
+  /** Where the tour card is in the window. */
+  const cardAt = () => ph.evaluate(() => {
+    const r = document.querySelector("#guide:not([hidden]) .guide-card")?.getBoundingClientRect();
+    return r ? { title: document.querySelector("#guide h3")?.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), window: innerHeight } : null;
+  });
+  const cardSeen = (c) => !!c && c.top >= 0 && c.top < c.window / 2;
+  /** Where `sel` is in the window, and whether anything is painted over its middle (the pane's header sticks to the top). */
+  const seen = (sel) => ph.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return { inside: false, clear: false };
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), inside: r.top >= 0 && r.bottom <= innerHeight, clear: !!top && (top === el || el.contains(top)) };
+  }, sel);
+  /** The card's own way to the button it rings. */
+  const showMe = async () => {
+    const go = ph.locator('#guide [data-guide="go"]');
+    const there = (await go.count()) === 1 && (await go.isVisible());
+    if (there) await go.click();
+    await ph.waitForTimeout(1200);
+    return there;
+  };
+  await ph.goto(`${base}?mock=1`);
+  await ph.locator('.overlay [data-act="setup"]').click();
+  await ph.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
+  await ph.waitForTimeout(1200);
+  const atAccept = await cardAt();
+  {
+    // The smallest phones (320 px), while Inventory is editable: its table is at its widest, with an Edit button in every row.
+    await ph.setViewportSize({ width: 320, height: 667 });
+    await ph.waitForTimeout(300);
+    const narrow = await ph.evaluate(() => new Promise((done) => {
+      document.querySelector(".tb-more").open = true;
+      requestAnimationFrame(() => {
+        const r = document.querySelector(".tb-menu").getBoundingClientRect();
+        document.querySelector(".tb-more").open = false;
+        done({ page: document.documentElement.scrollWidth, left: Math.round(r.left), right: Math.round(r.right) });
+      });
+    }));
+    expect(narrow.page <= 320 && narrow.left >= 0 && narrow.right <= 320, `small phone (320 px): the demo doesn't scroll sideways and the More menu opens inside the window (the page is ${narrow.page} px wide, the menu goes from ${narrow.left} to ${narrow.right})`);
+    await ph.setViewportSize({ width: 375, height: 667 });
+    await ph.waitForTimeout(300);
+  }
+  await phAct('#client [data-act="accept"]');
+  const atDeposit = await cardAt();
+  await phAct('#client [data-act="deposit"][data-index="1"]');
+  const atDeliver = await cardAt();
+  const went = await showMe();
+  const far = await seen('#vendor [data-act="deliver"][data-index="1"]'); // the vendor's pane comes after the client's: about 2,000 px down
+  await phAct('#vendor [data-act="deliver"][data-index="1"]', true);
+  await phAct('#client [data-act="approve"][data-index="1"]', true);
+  /** What the card's button says it goes to. */
+  const goLabel = () => ph.evaluate(() => document.querySelector('#guide [data-guide="go"]')?.textContent ?? null);
+  const goWait = await goLabel(); // "Nothing to click" here: the card rings the Inventory module, to be watched
+  await ph.evaluate(() => { window.__ptr.chain.advance(200); return window.__ptr.refresh(); });
+  await ph.waitForSelector('#client [data-act="deposit"][data-index="0"].guide-target');
+  await ph.waitForTimeout(1200);
+  const atPay = await cardAt();
+  expect(
+    cardSeen(atAccept) && cardSeen(atDeposit) && cardSeen(atDeliver) && cardSeen(atPay) && atDeposit.title === "The client pays for Reports" && atPay.title === "Read-only: nothing is deleted. Now pay it",
+    `phone: at each new step the tour card comes back to the top of the window (${JSON.stringify([atAccept, atDeposit, atDeliver, atPay].map((c) => c && [c.top, c.bottom]))} in a ${atAccept?.window} px window)`,
+  );
+  const goPay = await goLabel();
+  expect(goWait === "Show the module" && goPay === "Show me", `phone: the card's button names what it goes to: the module when the step has nothing to click, the button otherwise ("${goWait}" while waiting, "${goPay}" at the payment)`);
+  await showMe();
+  const under = await seen('#client [data-act="deposit"][data-index="0"]'); // above the read-only module: the pane's sticky header used to cover it
+  const focused = await ph.evaluate(() => !!document.activeElement?.matches('#client [data-act="deposit"][data-index="0"]'));
+  expect(went && far.inside && far.clear && under.inside && under.clear, `phone: Show me brings the ringed button into view, clear of the pane's sticky header, far down in the vendor's pane and above the read-only module (${JSON.stringify(far)}, ${JSON.stringify(under)})`);
+  expect(focused, "phone: Show me also moves the keyboard focus to the ringed button, so Enter acts on it instead of on a button left above the window");
+  {
+    const lg = await ph.evaluate(() => {
+      const li = document.querySelector("#log-list li");
+      return { name: Math.round(li.querySelector(".lg-label").getBoundingClientRect().width), row: Math.round(li.getBoundingClientRect().width) };
+    });
+    expect(lg.name >= lg.row * 0.6, `phone: the activity list gives an action's name most of the row, not a 64 px column (${lg.name} of ${lg.row} px)`);
+  }
+  await ph.close();
+}
+
 expect(errors.length === 0, `no page errors ${errors.join(" | ")}`);
 await browser.close();
 

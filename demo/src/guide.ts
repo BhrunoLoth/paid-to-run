@@ -280,7 +280,14 @@ export function guideCard(step: GuideStep, busyLabel: string | null): string {
     <h3>${esc(step.title)}</h3>
     <p>${step.body}</p>
     ${busyLabel ? `<p class="guide-busy"><span class="spin"></span>${esc(busyLabel)}: the tour moves on when the chain confirms.</p>` : ""}
-    ${step.hint ? `<p class="guide-hint">${step.hint}</p>` : ""}
+    ${
+      step.hint
+        ? // Only on one column (style.css), where what the card rings is out of sight below it: a button to click, or a module to watch.
+          `<p class="guide-hint">${step.hint}${
+            step.target ? ` <button class="btn small guide-go" data-guide="go">${step.target.startsWith("#mod-") ? "Show the module" : "Show me"}</button>` : ""
+          }</p>`
+        : ""
+    }
     ${step.links ? `<p class="guide-links">${step.links.map((l) => `<a class="ext" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}${icon.out}</a>`).join("")}</p>` : ""}
   </div>`;
 }

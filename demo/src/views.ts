@@ -375,7 +375,7 @@ function inventoryModule(v: ViewState, a: AccessInfo | undefined): string {
     .map(
       (it, i) => `<tr>
       <td class="c-sku"><code>${esc(it.sku)}</code></td>
-      <td>${esc(it.name)}</td>
+      <td class="c-name">${esc(it.name)}</td>
       <td class="muted c-metal">${esc(it.metal)}</td>
       <td class="r num ${it.stock <= 2 ? "low" : ""}">${it.stock}</td>
       <td class="r num">${usd(it.price)}</td>
