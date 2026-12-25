@@ -570,6 +570,8 @@ section.guide-target { border-radius: var(--r-l); }
   .explainer { white-space: normal; padding: 8px 14px; }
   .gen { grid-template-columns: 1fr; }
   .stage { padding: 8px; }
+  /* A phone is narrower than a title, its amount and the access chip side by side: the chip takes the next line, or the page grows sideways. */
+  .ms-head, .mod-head { flex-wrap: wrap; row-gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
