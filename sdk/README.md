@@ -1,6 +1,6 @@
 # paid-to-run-sdk
 
-Ask a [paid-to-run](../README.md) agreement on Stellar what your software may do with a module. One call, four answers: `active`, `grace`, `readonly`, `perpetual`.
+Ask a [paid-to-run](https://github.com/BhrunoLoth/paid-to-run#readme) agreement on Stellar what your software may do with a module. One call, four answers: `active`, `grace`, `readonly`, `perpetual`.
 
 ```ts
 import { PaidToRun } from "paid-to-run-sdk";
@@ -9,20 +9,18 @@ const ptr = new PaidToRun({ contractId: "C…", network: "testnet", offlinePolic
 if (!(await ptr.canWrite("inventory"))) showReadOnlyBanner(); // reads and exports keep working
 ```
 
-Reading costs nothing and needs no key: the SDK simulates `access(module)` on a Soroban RPC. Node 22.12 or newer; it also runs in a browser bundle (the [web demo](../demo) uses it).
+Reading costs nothing and needs no key: the SDK simulates `access(module)` on a Soroban RPC. Node 22.12 or newer; it also runs in a browser bundle (the [web demo](https://bhrunoloth.github.io/paid-to-run/) uses it).
 
 ## Install
 
-The package is not on npm yet. Until it is, build a tarball from this repository and install that; it behaves like the published package (same name, same `paid-to-run` command).
-
 ```bash
-git clone https://github.com/BhrunoLoth/paid-to-run && cd paid-to-run/sdk
-npm ci && npm pack                       # builds, then writes paid-to-run-sdk-0.1.0.tgz
-cd /path/to/your-app && npm install /path/to/paid-to-run/sdk/paid-to-run-sdk-0.1.0.tgz
+npm install paid-to-run-sdk
 npx paid-to-run status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support
 ```
 
-Expected on testnet: `stream: perpetual (chain)`, `support: readonly (chain)`.
+Expected on testnet: `stream: perpetual (chain)`, `support: readonly (chain)`. A line ending in `(offline)` with exit code 3 means the testnet RPC wasn't reached.
+
+To build it from source instead: clone [the repository](https://github.com/BhrunoLoth/paid-to-run), then `cd sdk && npm ci && npm pack` writes `paid-to-run-sdk-0.1.0.tgz`, which `npm install` accepts in place of the name.
 
 ## What it exports
 
@@ -35,7 +33,7 @@ Expected on testnet: `stream: perpetual (chain)`, `support: readonly (chain)`.
 | `paid-to-run-sdk/store` | `fileStore(path)`: keeps the last chain answer on disk |
 | `paid-to-run` (command) | `status`, `verify`, `inspect`, `statement`; `--help` lists them |
 
-Every function is documented where it is declared, in [`src/index.ts`](src/index.ts), [`src/http.ts`](src/http.ts) and [`src/statement.ts`](src/statement.ts).
+Every function is documented where it is declared, in [`src/index.ts`](https://github.com/BhrunoLoth/paid-to-run/blob/main/sdk/src/index.ts), [`src/http.ts`](https://github.com/BhrunoLoth/paid-to-run/blob/main/sdk/src/http.ts) and [`src/statement.ts`](https://github.com/BhrunoLoth/paid-to-run/blob/main/sdk/src/statement.ts).
 
 ## When the network is down
 
@@ -69,6 +67,6 @@ A contract that isn't an agreement, or a module the agreement doesn't have, thro
 npm ci && npm test   # 51 tests, no network needed
 ```
 
-Chain reads are injected (`reader`, `milestonesReader`, `codeReader`, `view`, `now`), so every rule above is tested without a network. [`examples/http-402.mjs`](examples/http-402.mjs) is a 40-line API guarded by an agreement; the main README shows it answering 402 on testnet.
+Chain reads are injected (`reader`, `milestonesReader`, `codeReader`, `view`, `now`), so every rule above is tested without a network. [`examples/http-402.mjs`](https://github.com/BhrunoLoth/paid-to-run/blob/main/sdk/examples/http-402.mjs) is a 40-line API guarded by an agreement; the main README shows it answering 402 on testnet.
 
 MIT, like the rest of the repository.
