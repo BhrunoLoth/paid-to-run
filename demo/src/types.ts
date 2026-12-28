@@ -34,7 +34,7 @@ export interface Milestone {
   released: boolean;
   refunded: boolean;
   paid: bigint;
-  /** Closed by the half-and-half split after an unresolved dispute: the module stays restricted. */
+  /** Closed by the half-and-half split after an unresolved dispute: for work delivered on time, half paid leaves the module restricted. */
   splitByTimeout: boolean;
   /** Closed by the mediator's ruling (`mediate`): like a split both sign, it lifts the restriction. */
   mediated: boolean;

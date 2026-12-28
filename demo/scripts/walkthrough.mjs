@@ -233,6 +233,8 @@ expect(/after 60 days it splits in half and the module turns read-only/.test(awa
 expect((await accessOf("inventory")) === "Active" && !/stays? read-only/.test(await page.locator("body").innerText()), "an open dispute leaves the module Active, and no text says it 'stays' read-only");
 expect(await page.locator('[data-act="release"][data-index="0"]', { hasText: "Split in half (after 60 days)" }).isVisible(), "on a disputed milestone the release button says what it does: 'Split in half (after 60 days)'");
 expect(/Disputed: the mediator can decide/.test(await page.locator(".bill-row").first().innerText()), "client billing says the mediator can decide");
+// A dispute stops the review window (silence can't pay the vendor any more): the vendor's card stops counting it down.
+const rvDisputed = await reviewField(0);
 await expectGuide("The mediator decides", "mediate:0", "a dispute goes to the mediator");
 await shot("10-disputed");
 await click('[data-act="settle"][data-index="0"]');
@@ -245,6 +247,13 @@ expect(/60 days/.test(await page.locator('[data-act="release"][data-index="0"]')
 await clock(30 * 86400);
 expect(!(await page.locator('[data-act="release"][data-index="0"]').isDisabled()) && /Anyone can split the deposit in half now/.test(await nextOf(0)), "60 days after the dispute the split is on, and the vendor card says anyone can send it");
 await expectGuide("No ruling in 60 days: the deposit splits in half", "release:0", "after the dispute period the tour points at the half split, not at the mediator");
+{
+  // The dispute period is over: a countdown stopped at 0:00 says nothing, so both sides read what can happen now.
+  const row = (await billOf(0)).replace(/\s+/g, " ");
+  const vs = (await page.locator('.ms[data-ms="0"] .ms-status').innerText()).replace(/\s+/g, " ");
+  const said = /No ruling in 60 days: anyone can split the deposit in half/;
+  expect(said.test(row) && said.test(vs) && !/split in \d/.test(row + vs), `after the dispute period, the client's row and the vendor's status say anyone can split the deposit, with no countdown left at zero (client's row: "${row}")`);
+}
 await click('[data-act="release"][data-index="0"]');
 await idle();
 expect(/Anyone\s+Split inventory in half\s/.test(await firstLog()), "the log calls it a half split, not a release of the payment");
@@ -255,6 +264,10 @@ expect((await page.locator('.ms[data-ms="0"] .status-label').innerText()) === "S
 expect(/split in half after a dispute nobody settled or ruled on/.test(await page.locator("#mod-inventory .b-ro").innerText()), "client banner explains the forced split");
 expect((await add.getAttribute("title")) === "Locked: the payment was split in half", "Add item explains the forced-split lock");
 expect((await medBox.count()) === 0, "the mediator panel goes away once the milestone is closed");
+{
+  const rvClosed = await reviewField(0);
+  expect(rvDisputed === "Stopped by the dispute" && rvClosed === "Stopped by the dispute", `a disputed milestone's Review window says the dispute stopped it, open or closed, instead of a time left (it said "${rvDisputed}", then "${rvClosed}")`);
+}
 await expectGuide("That's the whole deal", null, "every milestone closed: the closing card");
 expect(/split in half and the module turned read-only/.test(await page.locator("#guide").innerText()), "the closing card says the module turned read-only with the forced split");
 {
@@ -365,6 +378,7 @@ expect(await page.locator('[data-act="release"][data-index="0"]', { hasText: "Sp
 await page.evaluate(() => window.__ptr.send({ fn: "mediate", index: 0, toVendor: 0n }));
 expect(/names no mediator/.test(await firstLog()), "a ruling without a mediator fails (NoMediator)");
 await clock(31 * 86400);
+expect(/No deal in 30 days: anyone can split the deposit in half/.test(await billOf(0)), "no mediator: after 30 days the client's row says there was no deal, and that anyone can split the deposit");
 await click('[data-act="release"][data-index="0"]');
 await idle();
 const n0 = await msOf(0);
@@ -385,6 +399,20 @@ await expectGuide("These terms ran out before the client accepted", "repropose:"
 }
 await page.evaluate(() => window.__ptr.send({ fn: "accept" }));
 expect(/These terms expired/.test(await firstLog()), "accept after due + grace fails with TermsExpired");
+{
+  // The vendor's side says it too ("the client accepts the terms" can't happen while the contract refuses them), and what it advises works.
+  const overdue = await nextOf(0);
+  const other = await nextOf(1);
+  const deal = await page.locator(".deal-state").innerText();
+  await click('[data-act="extend"][data-index="0"]');
+  await dlgSubmit();
+  const again = !(await page.locator('#client [data-act="accept"]').isDisabled()) && (await page.locator(".accept .bad").count()) === 0 && /client accepts the terms/.test(await nextOf(0));
+  expect(
+    /^Terms expired: this due date and its grace passed/.test(overdue) && /Extend the due date/.test(overdue) && /^Terms expired: another milestone's due date and grace passed/.test(other) && /expired before the client accepted/.test(deal) && again,
+    `expired terms: the vendor's console says the terms expired and what to do, on the overdue milestone and on the other one, and a later due date makes them acceptable again (it said "${overdue}")`,
+  );
+  await clock(700); // past the new due date (10 minutes later) and its grace: expired again, for Propose the terms again
+}
 // Propose again: a fresh agreement, with no question asked.
 const expiredId = await page.evaluate(() => window.__ptr.snap().contractId);
 await click('[data-act="repropose"]');
@@ -412,6 +440,43 @@ expect(disputeInWindow && (await disputeBtn.count()) === 0 && (await page.locato
 await click('[data-act="release"][data-index="0"]');
 await idle();
 await expectGuide("That's the whole deal", null, "a silent release ends the tour");
+
+// Work delivered after its deadline never restricts the module (lib.rs, access): a half split forced over it restricts nothing, and no text may say it does.
+await newAgreement();
+await click('[data-act="accept"]');
+await idle();
+await click('[data-act="deposit"][data-index="1"]');
+await idle();
+await deliver(1);
+await click('[data-act="approve"][data-index="1"]');
+await dlgSubmit();
+await click('[data-act="deposit"][data-index="0"]');
+await idle();
+await clock(2 * 86400 + 60); // past inventory's delivery deadline (2 days)
+await deliver(0);
+{
+  const unrestricted = /late, so the module stay(s|ed) unrestricted/;
+  const isLate = /Late/.test(await page.locator('.ms[data-ms="0"] .f', { hasText: "On time" }).locator("dd").innerText());
+  await click('[data-act="dispute"][data-index="0"]');
+  await page.waitForSelector("dialog[open]");
+  const dlg = await page.locator("dialog").innerText();
+  await click('dialog [type="submit"]');
+  await idle();
+  const open = [dlg, await nextOf(0), await page.locator('.ms[data-ms="0"] .med').innerText(), await page.locator("#guide").innerText()];
+  expect(isLate && open.every((t) => unrestricted.test(t) && !/read-only/.test(t)), `a dispute over a late delivery: the dialog, the vendor's next step, the mediator's panel and the tour say the module stays unrestricted, and none says read-only (next step: "${open[1]}")`);
+  await clock(61 * 86400);
+  const over = [await nextOf(0), await page.locator("#guide").innerText()];
+  await click('[data-act="release"][data-index="0"]');
+  await idle();
+  const ms = await msOf(0);
+  const label = await page.locator('.ms[data-ms="0"] .status-label').innerText();
+  const end = await page.locator("#guide").innerText();
+  expect(
+    ms.forced && (await accessOf("inventory")) === "Active" && label === "Split in half after 60 days (delivered late: module not restricted)" && (await billOf(0)).includes(label) &&
+      over.every((t) => unrestricted.test(t) && !/read-only/.test(t)) && unrestricted.test(end) && !/turned read-only/.test(end),
+    `a half split forced over a late delivery leaves the module Active, and the label, the next step and the tour say so instead of read-only (label: "${label}")`,
+  );
+}
 
 // Paying late doesn't reopen a review (lib.rs, review_ends): the vendor card says what a deposit made now gets.
 await newAgreement();
@@ -564,6 +629,97 @@ await shot("18-congress-preset");
   const gh = lp.locator(`.tb-menu a[href="${REPO}"]`);
   expect((await gh.count()) === 1 && (await gh.isVisible()) && (await gh.getAttribute("target")) === "_blank" && /noopener/.test((await gh.getAttribute("rel")) ?? ""), "More links to the source on GitHub, in a new tab");
   await lp.close();
+}
+
+// A phone (375x667): the page is one long column, so the tour card and the button it rings can't share the screen.
+{
+  const ph = await browser.newPage({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 1 });
+  ph.on("pageerror", (e) => errors.push(String(e)));
+  ph.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  const phIdle = () => ph.waitForFunction(() => !document.querySelector(".btn.is-busy"), null, { timeout: 15000 });
+  const phAct = async (sel, dlg = false) => {
+    await ph.locator(sel).first().click();
+    if (dlg) { await ph.waitForSelector("dialog[open]"); await ph.locator('dialog [type="submit"]').click(); }
+    await phIdle();
+    await ph.waitForTimeout(1200); // the tour's smooth scroll
+  };
+  /** Where the tour card is in the window. */
+  const cardAt = () => ph.evaluate(() => {
+    const r = document.querySelector("#guide:not([hidden]) .guide-card")?.getBoundingClientRect();
+    return r ? { title: document.querySelector("#guide h3")?.textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), window: innerHeight } : null;
+  });
+  const cardSeen = (c) => !!c && c.top >= 0 && c.top < c.window / 2;
+  /** Where `sel` is in the window, and whether anything is painted over its middle (the pane's header sticks to the top). */
+  const seen = (sel) => ph.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return { inside: false, clear: false };
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), inside: r.top >= 0 && r.bottom <= innerHeight, clear: !!top && (top === el || el.contains(top)) };
+  }, sel);
+  /** The card's own way to the button it rings. */
+  const showMe = async () => {
+    const go = ph.locator('#guide [data-guide="go"]');
+    const there = (await go.count()) === 1 && (await go.isVisible());
+    if (there) await go.click();
+    await ph.waitForTimeout(1200);
+    return there;
+  };
+  await ph.goto(`${base}?mock=1`);
+  await ph.locator('.overlay [data-act="setup"]').click();
+  await ph.waitForSelector(".overlay", { state: "hidden", timeout: 15000 });
+  await ph.waitForTimeout(1200);
+  const atAccept = await cardAt();
+  {
+    // The smallest phones (320 px), while Inventory is editable: its table is at its widest, with an Edit button in every row.
+    await ph.setViewportSize({ width: 320, height: 667 });
+    await ph.waitForTimeout(300);
+    const narrow = await ph.evaluate(() => new Promise((done) => {
+      document.querySelector(".tb-more").open = true;
+      requestAnimationFrame(() => {
+        const r = document.querySelector(".tb-menu").getBoundingClientRect();
+        document.querySelector(".tb-more").open = false;
+        done({ page: document.documentElement.scrollWidth, left: Math.round(r.left), right: Math.round(r.right) });
+      });
+    }));
+    expect(narrow.page <= 320 && narrow.left >= 0 && narrow.right <= 320, `small phone (320 px): the demo doesn't scroll sideways and the More menu opens inside the window (the page is ${narrow.page} px wide, the menu goes from ${narrow.left} to ${narrow.right})`);
+    await ph.setViewportSize({ width: 375, height: 667 });
+    await ph.waitForTimeout(300);
+  }
+  await phAct('#client [data-act="accept"]');
+  const atDeposit = await cardAt();
+  await phAct('#client [data-act="deposit"][data-index="1"]');
+  const atDeliver = await cardAt();
+  const went = await showMe();
+  const far = await seen('#vendor [data-act="deliver"][data-index="1"]'); // the vendor's pane comes after the client's: about 2,000 px down
+  await phAct('#vendor [data-act="deliver"][data-index="1"]', true);
+  await phAct('#client [data-act="approve"][data-index="1"]', true);
+  /** What the card's button says it goes to. */
+  const goLabel = () => ph.evaluate(() => document.querySelector('#guide [data-guide="go"]')?.textContent ?? null);
+  const goWait = await goLabel(); // "Nothing to click" here: the card rings the Inventory module, to be watched
+  await ph.evaluate(() => { window.__ptr.chain.advance(200); return window.__ptr.refresh(); });
+  await ph.waitForSelector('#client [data-act="deposit"][data-index="0"].guide-target');
+  await ph.waitForTimeout(1200);
+  const atPay = await cardAt();
+  expect(
+    cardSeen(atAccept) && cardSeen(atDeposit) && cardSeen(atDeliver) && cardSeen(atPay) && atDeposit.title === "The client pays for Reports" && atPay.title === "Read-only: nothing is deleted. Now pay it",
+    `phone: at each new step the tour card comes back to the top of the window (${JSON.stringify([atAccept, atDeposit, atDeliver, atPay].map((c) => c && [c.top, c.bottom]))} in a ${atAccept?.window} px window)`,
+  );
+  const goPay = await goLabel();
+  expect(goWait === "Show the module" && goPay === "Show me", `phone: the card's button names what it goes to: the module when the step has nothing to click, the button otherwise ("${goWait}" while waiting, "${goPay}" at the payment)`);
+  await showMe();
+  const under = await seen('#client [data-act="deposit"][data-index="0"]'); // above the read-only module: the pane's sticky header used to cover it
+  const focused = await ph.evaluate(() => !!document.activeElement?.matches('#client [data-act="deposit"][data-index="0"]'));
+  expect(went && far.inside && far.clear && under.inside && under.clear, `phone: Show me brings the ringed button into view, clear of the pane's sticky header, far down in the vendor's pane and above the read-only module (${JSON.stringify(far)}, ${JSON.stringify(under)})`);
+  expect(focused, "phone: Show me also moves the keyboard focus to the ringed button, so Enter acts on it instead of on a button left above the window");
+  {
+    const lg = await ph.evaluate(() => {
+      const li = document.querySelector("#log-list li");
+      return { name: Math.round(li.querySelector(".lg-label").getBoundingClientRect().width), row: Math.round(li.getBoundingClientRect().width) };
+    });
+    expect(lg.name >= lg.row * 0.6, `phone: the activity list gives an action's name most of the row, not a 64 px column (${lg.name} of ${lg.row} px)`);
+  }
+  await ph.close();
 }
 
 expect(errors.length === 0, `no page errors ${errors.join(" | ")}`);

@@ -46,7 +46,19 @@ export function lateDepositNote(m: Milestone, now: number): string | null {
 /** Days a dispute may stay open before the half split: 30, or 60 when the terms name a mediator. */
 export const disputeDays = (hasMediator: boolean) => disputePeriod(hasMediator) / 86_400;
 
-export const forcedSplitLabel = (hasMediator: boolean) => `Split in half after ${disputeDays(hasMediator)} days (module read-only)`;
+/**
+ * What a text about the forced half split says when the delivery was late. Mirrors `access`
+ * (lib.rs): only work delivered on time can restrict the module, so half paid over late work
+ * restricts nothing.
+ */
+export const LATE_SPLIT = "This delivery was late, so the module stays unrestricted.";
+
+/** `onTime`: was the milestone's work delivered on time? Only then does half paid leave its module read-only. */
+export const forcedSplitLabel = (hasMediator: boolean, onTime = true) =>
+  `Split in half after ${disputeDays(hasMediator)} days (${onTime ? "module read-only" : "delivered late: module not restricted"})`;
+
+/** The contract refuses an accept once any milestone's due date and grace have passed (`TermsExpired`). */
+export const termsExpired = (milestones: Milestone[], now: number) => milestones.some((m) => m.terms.due + m.terms.grace < now);
 
 /** "Decided by the mediator: 200 PTRUSD to vendor, 100 back to client" */
 export function mediatedLabel(m: Milestone): string {
@@ -61,15 +73,19 @@ export function milestoneStatus(m: Milestone, now: number, hasMediator = false):
   if (m.released) {
     if (m.mediated) return { label: mediatedLabel(m), tone: m.paid === m.terms.amount ? "good" : "neutral", phase: "paid", closed: true };
     if (m.paid === m.terms.amount) return { label: "Paid to the vendor", tone: "good", phase: "paid", closed: true };
-    if (m.splitByTimeout) return { label: forcedSplitLabel(hasMediator), tone: "bad", phase: "paid", closed: true };
+    if (m.splitByTimeout) return { label: forcedSplitLabel(hasMediator, m.onTime), tone: "bad", phase: "paid", closed: true };
     return { label: "Split by agreement (both signed)", tone: "neutral", phase: "paid", closed: true };
   }
   if (m.disputedAt) {
+    const end = m.disputedAt + disputePeriod(hasMediator);
+    // Past the dispute period a countdown would sit at 0:00: both sides read what can happen now instead.
+    if (now >= end)
+      return { label: `${hasMediator ? "No ruling" : "No deal"} in ${disputeDays(hasMediator)} days: anyone can split the deposit in half`, tone: "bad", phase: "review", closed: false };
     return {
       label: hasMediator ? "Disputed: the mediator can decide" : "Disputed",
       tone: "bad",
       phase: "review",
-      until: m.disputedAt + disputePeriod(hasMediator),
+      until: end,
       untilLabel: "half-and-half split in",
       closed: false,
     };
@@ -94,19 +110,30 @@ export function milestoneStatus(m: Milestone, now: number, hasMediator = false):
   return { label: "Deposit overdue", tone: "warn", phase: "deposit", closed: false };
 }
 
-/** The one thing that moves this milestone forward, in the vendor's words. */
-export function nextStep(m: Milestone, accepted: boolean, now: number, amount: string, hasMediator = false): string | null {
-  if (!accepted) return "Next: the client accepts the terms. Until then nothing is restricted.";
+/**
+ * The one thing that moves this milestone forward, in the vendor's words.
+ * `expired`: the terms ran out before the client accepted (see `termsExpired`).
+ */
+export function nextStep(m: Milestone, accepted: boolean, now: number, amount: string, hasMediator = false, expired = false): string | null {
+  if (!accepted) {
+    if (!expired) return "Next: the client accepts the terms. Until then nothing is restricted.";
+    // The contract refuses these terms now: the vendor's way out is a later due date (`extend` needs no acceptance), or a new proposal.
+    return m.terms.due + m.terms.grace < now
+      ? "Terms expired: this due date and its grace passed before the client accepted, so the contract refuses them. Extend the due date, or propose the terms again."
+      : "Terms expired: another milestone's due date and grace passed before the client accepted. Extend that due date, or propose the terms again.";
+  }
   if (m.released || m.refunded) return null;
   const deposited = m.depositedAt !== 0;
   const delivered = m.deliveredAt !== 0;
   if (m.disputedAt) {
     const days = disputeDays(hasMediator);
     if (now >= m.disputedAt + disputePeriod(hasMediator))
-      return `Next: ${days} days passed without a ${hasMediator ? "deal or a ruling" : "deal"}. Anyone can split the deposit in half now, and the module turns read-only.`;
+      return `Next: ${days} days passed without a ${hasMediator ? "deal or a ruling" : "deal"}. Anyone can split the deposit in half now${m.onTime ? ", and the module turns read-only." : `. ${LATE_SPLIT}`}`;
+    // Half paid leaves the module read-only only for work delivered on time.
+    const then = m.onTime ? " and the module turns read-only." : `. ${LATE_SPLIT}`;
     if (hasMediator)
-      return `Next: deliver a fix the client approves, agree a split both sign, or the mediator decides. Without a ruling, after ${days} days it splits in half and the module turns read-only.`;
-    return `Next: deliver a fix the client approves, or agree a split both sign. After ${days} days without a deal it splits in half and the module turns read-only.`;
+      return `Next: deliver a fix the client approves, agree a split both sign, or the mediator decides. Without a ruling, after ${days} days it splits in half${then}`;
+    return `Next: deliver a fix the client approves, or agree a split both sign. After ${days} days without a deal it splits in half${then}`;
   }
   if (deposited && delivered) {
     if (now < reviewEnds(m)) return "Next: the client approves this delivery, or the review window ends in silence and you release the payment.";
