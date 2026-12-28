@@ -1,4 +1,4 @@
-import { ASSET_CODE } from "./config";
+import { assetCode } from "./format";
 
 /** Contract error codes, as in contracts/agreement/src/lib.rs (enum Error). */
 export const ERROR_NAMES: Record<number, string> = {
@@ -81,7 +81,7 @@ export class ContractError extends Error {
   }
 }
 
-/** An error raised by the token (the PTRUSD Stellar Asset Contract), not by the agreement. */
+/** An error raised by the token (the Stellar Asset Contract the agreement is paid in), not by the agreement. */
 export class TokenError extends Error {
   constructor(readonly code: number, message: string) {
     super(message);
@@ -125,11 +125,11 @@ export function contractError(code: number, fn?: string): ContractError {
 /** Stellar Asset Contract error codes (soroban-env-host `ContractError` of the SAC). */
 export function tokenError(code: number): TokenError {
   const msg: Record<number, string> = {
-    10: `Not enough ${ASSET_CODE} in this account.`,
-    11: `This account isn't authorized to hold ${ASSET_CODE}.`,
-    13: `This account has no ${ASSET_CODE} trustline.`,
+    10: `Not enough ${assetCode()} in this account.`,
+    11: `This account isn't authorized to hold ${assetCode()}.`,
+    13: `This account has no ${assetCode()} trustline.`,
   };
-  return new TokenError(code, msg[code] ?? `The ${ASSET_CODE} token refused the transfer (#${code}).`);
+  return new TokenError(code, msg[code] ?? `The ${assetCode()} token refused the transfer (#${code}).`);
 }
 
 /**

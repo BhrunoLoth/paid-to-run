@@ -3,7 +3,7 @@ import { writable } from "./access";
 import { ASSET_CODE, DEMO_DUE, DEMO_GRACE, disputePeriod } from "./config";
 import type { Chain } from "./chain";
 import { summarize, usd, type ErpData } from "./erp";
-import { esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
+import { assetCode, assetName, esc, fmtAmount, fmtDuration, fmtWhen, short } from "./format";
 import { LATE_SPLIT, disputeDays, lateDepositNote, milestoneStatus, nextStep, reviewEnds, reviewEndsIfPaidAt, termsExpired, type Phase } from "./status";
 import type { AccessInfo, AccessState, CodeSeal, Milestone, Role, SetupStep, Snapshot } from "./types";
 
@@ -45,7 +45,7 @@ export const icon = {
 
 /** A live countdown; `zero` replaces it (and a `.cd-pre` sibling) once it hits 0:00 before the chain flips. */
 const cd = (until: number, zero?: string) => `<span class="cd" data-until="${until}"${zero ? ` data-zero="${esc(zero)}"` : ""}></span>`;
-const tok = (v: bigint) => `${fmtAmount(v)} <span class="unit">${ASSET_CODE}</span>`;
+const tok = (v: bigint) => `${fmtAmount(v)} <span class="unit"${assetName() ? ` title="${esc(assetName()!)}"` : ""}>${esc(assetCode())}</span>`;
 
 function link(chain: Chain, kind: "tx" | "contract", id: string, text: string): string {
   const url = kind === "tx" ? chain.txUrl(id) : chain.contractUrl(id);
@@ -230,7 +230,7 @@ function vendorMilestone(v: ViewState, m: Milestone, i: number): string {
         deposited ? "<b>Split by agreement</b>: vendor and client both sign how the deposit is divided, and the milestone closes." : "",
       ].filter(Boolean)
     : [];
-  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${ASSET_CODE}`, hasMed, !s.accepted && termsExpired(s.milestones, v.now));
+  const next = nextStep(m, s.accepted, v.now, `${fmtAmount(t.amount)} ${assetCode()}`, hasMed, !s.accepted && termsExpired(s.milestones, v.now));
 
   return `
   <article class="ms tone-${st.tone}" data-ms="${i}">
@@ -260,7 +260,7 @@ function mediatorBox(v: ViewState, m: Milestone, i: number, mediator: string): s
   const left = m.disputedAt + disputePeriod(true);
   return `<section class="med" aria-label="Mediator">
     <header class="med-head">${icon.scale}<b>Mediator</b><span class="muted">neutral, named in the terms</span><code title="${mediator}">${short(mediator, 4, 4)}</code></header>
-    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit is divided. Without a ruling, after ${days} days it splits in half${m.onTime ? " and the module turns read-only" : ""}${
+    <p>Looks at what was asked and what was delivered, and decides how the ${fmtAmount(m.terms.amount)} ${assetCode()} deposit is divided. Without a ruling, after ${days} days it splits in half${m.onTime ? " and the module turns read-only" : ""}${
       v.now < left ? ` (in ${cd(left)})` : ""
     }.${m.onTime ? "" : ` ${LATE_SPLIT}`}</p>
     <div class="actions">${btn(v, "mediate", "Mediator decides…", { index: i, role: "mediator" })}<span class="signs-as">signs as Mediator</span></div>
@@ -508,7 +508,7 @@ function billing(v: ViewState): string {
   return `<section class="billing" id="billing">
     <header class="bill-head">
       <div><h3>Agreement with ${esc(isShop(s) ? "Northwind Studio" : "the vendor")}</h3>
-      <p class="muted">Your money waits in the contract until you approve the work.</p></div>
+      <p class="muted">Your deposit waits in the contract. The vendor is paid when you approve the delivery, or when the review window ends without a dispute.</p></div>
       <div class="bill-bal"><span class="muted">Your balance</span><b class="num">${s.balances.client === null ? "n/a" : tok(s.balances.client)}</b></div>
     </header>
     ${

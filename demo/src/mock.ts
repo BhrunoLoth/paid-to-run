@@ -94,6 +94,7 @@ export class MockChain implements Chain {
         detail: "Mock mode. On testnet this compares the contract's code hash with the published build before you sign.",
       },
       parties: { ...a.parties },
+      asset: { code: ASSET_CODE, name: null },
       milestones,
       modules,
       access,

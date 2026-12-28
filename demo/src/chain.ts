@@ -39,6 +39,7 @@ import {
   parseContractError,
   tokenError,
 } from "./errors";
+import { unitOf } from "./format";
 import { loadState, saveState, type DemoState } from "./store";
 import { WalletError, connectWallet, type ExternalSigner } from "./wallet";
 import type {
@@ -270,7 +271,7 @@ export class TestnetChain implements Chain {
   private readonly server = new rpc.Server(NETWORK.rpcUrl);
   /** Read-only calls are simulated from a random, unfunded account. */
   private readonly viewer = Keypair.random().publicKey();
-  private partiesCache = new Map<string, { parties: Parties; modules: string[] }>();
+  private partiesCache = new Map<string, { parties: Parties; modules: string[]; asset: Snapshot["asset"] }>();
   private codeCache = new Map<string, CodeSeal>();
   /** One SDK client per agreement: module access is read through `PaidToRun`. */
   private sdk = new Map<string, PaidToRun>();
@@ -437,13 +438,28 @@ export class TestnetChain implements Chain {
         fixed = {
           parties: { vendor: String(p.vendor), client: String(p.client), token: String(p.token), mediator: mediatorR },
           modules: modulesOf(milestones),
+          asset: { code: "token", name: null },
         };
       }
     } catch {
       throw new NotAgreementError();
     }
+    if (!this.partiesCache.has(contractId)) {
+      // The unit shown beside every amount is what the agreement's own token calls itself, not the demo's token code:
+      // an agreement opened by ID may be paid in USDC or any other Stellar asset. A token that doesn't answer is "token".
+      const said = (fn: string) =>
+        this.view(fixed!.parties.token, fn)
+          .then((r) => (typeof r.value === "string" ? r.value : null))
+          .catch((e: unknown) => {
+            // The token refused or doesn't have the function: no name. A network failure fails this read, and the next poll asks again.
+            if (e instanceof SimError || e instanceof ContractError || e instanceof TokenError) return null;
+            throw e;
+          });
+      const [symbol, name] = await Promise.all([said("symbol"), said("name")]);
+      fixed.asset = { code: unitOf(symbol), name };
+    }
     this.partiesCache.set(contractId, fixed);
-    const { parties, modules } = fixed;
+    const { parties, modules, asset } = fixed;
     const balance = (who: string) =>
       this.view(parties.token, "balance", [addr(who)])
         .then((r) => big(r.value))
@@ -470,6 +486,7 @@ export class TestnetChain implements Chain {
       accepted: Boolean(accR.value),
       code,
       parties,
+      asset,
       milestones,
       modules,
       access,

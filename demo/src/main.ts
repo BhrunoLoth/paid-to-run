@@ -3,13 +3,13 @@ import "@fontsource-variable/fraunces";
 import "./style.css";
 
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { ASSET_CODE, POLL_MS, disputePeriod } from "./config";
+import { POLL_MS, disputePeriod } from "./config";
 import { writable } from "./access";
 import { RPC_TIMEOUT_MS, TestnetChain, sourceRole, withTimeout, type Chain } from "./chain";
 import { MockChain } from "./mock";
 import { download, inventoryCsv, loadErp, nextSku, resetErp, salesCsv, saveErp, usd, type ErpData, type Item } from "./erp";
 import { NotAgreementError, UncertainTxError, humanError } from "./errors";
-import { esc, fmtAmount, fmtDate, fmtLeft, parseAmount, sha256Hex, short } from "./format";
+import { assetCode, esc, fmtAmount, fmtDate, fmtLeft, parseAmount, setAsset, sha256Hex, short } from "./format";
 import { LATE_SPLIT } from "./status";
 import { clearState } from "./store";
 import { connectWallet, type ExternalSigner } from "./wallet";
@@ -129,6 +129,8 @@ function patch(el: HTMLElement, html: string): boolean {
 }
 
 function render(): void {
+  // Every amount on screen carries the open agreement's own token code (the demo token's when nothing is open).
+  setAsset(snap?.asset ?? null);
   const v = viewState();
   const hasAgreement = !!snap;
   document.body.classList.toggle("no-agreement", !hasAgreement);
@@ -353,6 +355,7 @@ async function refresh(): Promise<void> {
     const s = await withTimeout(chain.read(id), "the agreement read", RPC_TIMEOUT_MS);
     if (currentId() !== id || seq < appliedSeq) return;
     appliedSeq = seq;
+    setAsset(s.asset);
     noteChanges(s);
     snap = s;
     readError = null;
@@ -402,7 +405,7 @@ function describe(a: Action, s: Snapshot): { actor: string; label: string } {
     case "accept":
       return { actor: "Client", label: "Accept terms" };
     case "deposit":
-      return { actor: "Client", label: `Deposit ${amt} ${ASSET_CODE} for ${mod}` };
+      return { actor: "Client", label: `Deposit ${amt} ${assetCode()} for ${mod}` };
     case "deliver":
       return { actor: "Vendor", label: `Deliver ${mod} (${a.hash.slice(0, 8)}…)` };
     case "approve":
@@ -574,7 +577,7 @@ function approveDialog(index: number): void {
   const m = snap!.milestones[index];
   dialog({
     title: `Approve ${m.terms.module} delivery`,
-    body: `<p class="muted">Approving pays ${fmtAmount(m.terms.amount)} ${ASSET_CODE} to the vendor now. Name the delivery you reviewed by its hash.</p>
+    body: `<p class="muted">Approving pays ${fmtAmount(m.terms.amount)} ${assetCode()} to the vendor now. Name the delivery you reviewed by its hash.</p>
       <label class="fld"><span>Delivery hash</span><input name="hash" class="mono" spellcheck="false" value="${m.deliverable ?? ""}"></label>
       <p class="match" id="dlg-match"></p>`,
     submit: "Approve and pay",
@@ -627,7 +630,7 @@ function settleDialog(index: number): void {
   const total = Number(fmtAmount(m.terms.amount).replace(/,/g, ""));
   dialog({
     title: `Split ${m.terms.module} by agreement`,
-    body: `<p class="muted">Both sides sign one split of the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit and the milestone closes. ${
+    body: `<p class="muted">Both sides sign one split of the ${fmtAmount(m.terms.amount)} ${assetCode()} deposit and the milestone closes. ${
       both
         ? MOCK
           ? ""
@@ -636,7 +639,7 @@ function settleDialog(index: number): void {
             : "Both demo keys are in this browser, so it signs as both."
         : "<b>Needs the client's key too, which isn't in this browser.</b>"
     }</p>
-      <label class="fld"><span>To the vendor (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
+      <label class="fld"><span>To the vendor (${assetCode()})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
       <input type="range" name="r" min="0" max="${total}" step="1" value="${total / 2}" aria-label="Vendor share">
       <p class="split" id="dlg-split"></p>`,
     submit: "Both sign and split",
@@ -662,10 +665,10 @@ function mediateDialog(index: number): void {
   const total = Number(fmtAmount(m.terms.amount).replace(/,/g, ""));
   dialog({
     title: `Mediator decides the ${m.terms.module} dispute`,
-    body: `<p class="muted">As the neutral party named in the terms, you divide the ${fmtAmount(m.terms.amount)} ${ASSET_CODE} deposit and the milestone closes. Like a split both sides sign, the ruling lifts the restriction; the module is "Yours for good" only if the vendor gets it all. ${
+    body: `<p class="muted">As the neutral party named in the terms, you divide the ${fmtAmount(m.terms.amount)} ${assetCode()} deposit and the milestone closes. Like a split both sides sign, the ruling lifts the restriction; the module is "Yours for good" only if the vendor gets it all. ${
       canSign("mediator") ? "" : "<b>Needs the mediator's key, which isn't in this browser.</b>"
     }</p>
-      <label class="fld"><span>To the vendor (${ASSET_CODE})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
+      <label class="fld"><span>To the vendor (${assetCode()})</span><input name="v" type="number" min="0" max="${total}" step="any" value="${total / 2}"></label>
       <input type="range" name="r" min="0" max="${total}" step="1" value="${total / 2}" aria-label="Vendor share">
       <p class="split" id="dlg-split"></p>`,
     submit: "Sign as mediator and decide",

@@ -58,7 +58,7 @@ stellar contract fetch --id $(node -p "require('./deployments/testnet-congress.j
 sha256sum /tmp/deployed.wasm
 ```
 
-Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. `./scripts/check-testnet.sh` does the download and the comparison for both recorded agreements in one go (`MATCH` twice, exit 0; exit 3 if testnet RPC wasn't reached). CI does both halves on every push: the `contract` job rebuilds the WASM and fails if it differs from the hash recorded in `deployments/`, and the `testnet` job runs that script (when testnet RPC is down it warns that nothing was compared instead of failing).
+Expected: both print `189efe7343c5b8d9256ed9c92893a5c68a912a4f5f3a9ea25048c091d52771d5`, the `wasm_sha256` in `deployments/`. `./scripts/check-testnet.sh` does the download and the comparison for the three recorded agreements in one go (`MATCH` three times, exit 0; exit 3 if testnet RPC wasn't reached). CI does both halves on every push: the `contract` job rebuilds the WASM and fails if it differs from the hash recorded in `deployments/`, and the `testnet` job runs that script (when testnet RPC is down it warns that nothing was compared instead of failing).
 
 That hash also has a build attestation. On every push to `main`, the `contract` job signs a statement, kept by GitHub, that this repository's `ci.yml` workflow built a file with that sha256 from that commit (`actions/attest`). To check it on the file fetched above:
 

@@ -73,6 +73,8 @@ export interface Snapshot {
   /** The code check shown before the client signs. */
   code: CodeSeal;
   parties: Parties;
+  /** The agreement's token as it names itself: `code` is the unit shown beside every amount, `name` is "CODE:ISSUER" when known. */
+  asset: { code: string; name: string | null };
   milestones: Milestone[];
   modules: string[];
   access: Record<string, AccessInfo>;
