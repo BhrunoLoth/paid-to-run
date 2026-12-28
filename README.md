@@ -48,7 +48,7 @@ Valhalla plans to use paid-to-run, with the [clause template](docs/clause-templa
 
 It isn't just us:
 
-- 59% of US small businesses have invoices more than 30 days overdue, and those with unpaid invoices are owed US$17.7k on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
+- 59% of the businesses in Intuit QuickBooks' 2026 late payments report have invoices overdue by 30 days or more, up from 47% a year earlier, and those waiting on unpaid invoices are owed $17.7K on average ([QuickBooks, 2026](https://quickbooks.intuit.com/r/small-business-data/small-business-late-payments-report-2026/)).
 - 62% of New York freelancers surveyed had a client refuse to pay them at least once, and fewer than 1% took legal action ([Freelancers Union, 2022](https://blog.freelancersunion.org/2022/05/12/over-60-of-ny-freelancers-report-not-being-paid-for-work-performed)).
 - Brazil ended 2025 with a record 8.9 million businesses in default, 8.5 million of them micro and small ([Serasa Experian](https://www.serasaexperian.com.br/sala-de-imprensa/indicadores/recorde-historico-empresas-encerraram-2025-com-rdollar-213-bilhoes-em-dividas-e-inadimplencia-no-maior-patamar-ja-registrado-aponta-serasa-experian/)).
 
@@ -68,6 +68,8 @@ As of 28 December 2026: **three complete answers, all from direct conversations,
 **What supports the idea.** Two of the three have had clients pay late. All three protect themselves with the delivery itself: two switch off what they delivered, one holds it back. That is the one-sided leverage this project replaces with rules both sides sign.
 
 **One more account, not counted above.** On 28 December, after seeing the project, Fox Eye Corp, a company that works with international contracts, sent the author a voice message and allowed him to use it in his presentations. It had delivered three months of work to a client abroad and was not paid; it says that left it R$ 80 thousand in debt. "Maybe if we had had your project before, we wouldn't have had this problem", it said, and it hopes to put it in its next international contracts. We keep it apart from the three answers: it is not an answer to our questions, it says nothing about price, it comes from someone who knows the author, and the company has not used the product. The message doesn't say what kind of work it was; for work that isn't software, only the escrow part applies. The quote is translated from the messaging app's transcript of the audio.
+
+**Interest after the hackathon, by the author's account.** Two companies have told the author they want to use paid-to-run once the hackathon is over: Fox Eye Corp, above, and the company of the first person in the table. Both agreed to be mentioned here, the second without its name. Neither has used the product or agreed to a price, and the repository can't show those conversations.
 
 **What goes against our plan, or isn't solved.**
 
