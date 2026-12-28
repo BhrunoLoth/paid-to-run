@@ -60,7 +60,11 @@ if out=$(stellar contract invoke --id "$UNPAID_ID" --source ptr-client --network
 fi
 UNPAID_ERROR=$(grep -oE 'Error\(Contract, #[0-9]+\)' <<<"$out" | head -n 1 || true)
 [[ -n $UNPAID_ERROR ]] || { echo "$out" >&2; echo "the award failed, but not with a contract error" >&2; exit 1; }
+# Any other contract error would be a different failure, not the agreement's answer.
+[[ $UNPAID_ERROR == "Error(Contract, #402)" ]] || { echo "$out" >&2; echo "the award was refused with $UNPAID_ERROR, not with PaymentRequired (#402)" >&2; exit 1; }
 UNPAID_BALANCE=$(view "$UNPAID_ID" balance --customer "$CUSTOMER")
+[[ $UNPAID_CAN_WRITE == false ]] || { echo "can_write answered $UNPAID_CAN_WRITE for a read-only module, expected false" >&2; exit 1; }
+[[ ${UNPAID_BALANCE//\"/} == 0 ]] || { echo "the refused award changed the balance: $UNPAID_BALANCE" >&2; exit 1; }
 echo "can_write: $UNPAID_CAN_WRITE; award: $UNPAID_ERROR; balance still reads: $UNPAID_BALANCE" >&2
 
 OUT=deployments/testnet-points.json

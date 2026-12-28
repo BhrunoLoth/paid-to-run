@@ -37,7 +37,7 @@ How it works:
 | Not deposited, past due, inside the grace period | `Grace`: works, with a warning |
 | Not deposited, grace period over | `ReadOnly`: read and export still work, nothing is deleted |
 | Disputed, no deal or ruling in 30 days (60 with a mediator), split in half | `ReadOnly` once the due date and grace have passed (work delivered on time): half paid is not paid, and the milestone can't be paid any more |
-| Delivered late, or nothing delivered by the deadline | `Active`: only work delivered on time can restrict |
+| Delivered late, or nothing delivered by the deadline | `Active`: once the delivery deadline passes without an on-time delivery, the milestone stops restricting the module. Before that deadline, an overdue deposit restricts it even if nothing was delivered yet |
 | Every milestone of the module paid to the vendor in full | `Perpetual`: this agreement can never restrict the module again |
 
 > **Status:** built for Stellar Hacks: Full Orbit (December 2026), running on Stellar testnet. The table under [Status](#status) says what is done, what is only checked in simulation and what is not protected, and it is kept true.
@@ -102,7 +102,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 
 | Piece | State |
 |---|---|
-| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 72 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/` and downloads the code of both testnet agreements to compare it with the same hash, and [anyone can do the same](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes). GitHub also keeps a signed build attestation for that hash: `gh attestation verify` passed on the code fetched from testnet, and the same section says how to repeat it |
+| Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 72 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/` and downloads the code of the three recorded testnet agreements to compare it with the same hash, and [anyone can do the same](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes). GitHub also keeps a signed build attestation for that hash: `gh attestation verify` passed on the code fetched from testnet, and the same section says how to repeat it |
 | TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 51 unit tests; on npm as [`paid-to-run-sdk`](https://www.npmjs.com/package/paid-to-run-sdk) ([sdk/README.md](sdk/README.md)) |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
@@ -237,9 +237,9 @@ stellar contract invoke --id CBNDBJP662F46KJMRWAEKBXJOQHZUGEZBQCEJDPFHH6QKIEIZW2
 
 It is an example of what the agreement makes possible, not part of the product: the five reviews in [AUDIT.md](AUDIT.md) cover the agreement, not this contract, and the agreement's own code and hash did not change to make it work.
 
-## Is the software running the one the client approved?
+## Is this file the delivery the client approved?
 
-The delivery hash also protects the client. `verifyBuild(module, sha256)` asks the agreement whether a build is the delivery recorded for that module, and whether it was paid in full; `paid-to-run verify` does it for a file. A client can check, at any time and without asking the vendor, that the system running is exactly what they reviewed and paid for, and not a version swapped in later.
+The delivery hash also protects the client. `verifyBuild(module, sha256)` asks the agreement whether a build is the delivery recorded for that module, and whether it was paid in full; `paid-to-run verify` does it for a file. A client can check, at any time and without asking the vendor, that a build they hold is exactly the delivery recorded and paid, and not a version swapped in later. The check compares file hashes; it cannot attest to what a remote server is running.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)/sdk" && npm ci && npm run build
