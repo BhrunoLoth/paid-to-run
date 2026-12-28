@@ -56,7 +56,7 @@ Billing platforms can tell the software what was paid (Stripe Entitlements does)
 
 ## What vendors told us so far
 
-As of 22 December 2026: **three complete answers, all from direct conversations, and none from the form.** That is a signal, not proof of demand. All three agreed in writing to be quoted anonymously, and at least two are personal contacts of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here.
+As of 28 December 2026: **three complete answers, all from direct conversations, and none from the form.** That is a signal, not proof of demand. All three agreed in writing to be quoted anonymously, and at least two are personal contacts of the author, which makes a kind answer more likely. Quotes are translated from Portuguese. Valhalla's own case is told above and is not counted here. Neither is one more account that arrived on 28 December, told apart below the table.
 
 | | Professional at a technology company | Owner of a design agency | Owner of an agency outside software |
 |---|---|---|---|
@@ -67,6 +67,8 @@ As of 22 December 2026: **three complete answers, all from direct conversations,
 
 **What supports the idea.** Two of the three have had clients pay late. All three protect themselves with the delivery itself: two switch off what they delivered, one holds it back. That is the one-sided leverage this project replaces with rules both sides sign.
 
+**One more account, not counted above.** On 28 December, after seeing the project, a company that works with international contracts sent the author a voice message. It had delivered three months of work to a client abroad and was not paid; it says that left it with R$ 80 thousand in debt, financial and legal trouble, and a problem with a supplier. "Maybe if we had had your project before, we wouldn't have had this problem", it said, and it hopes to put it in its next international contracts. We keep it apart from the three answers: it is not an answer to our questions, it says nothing about price, it comes from someone who knows the author, and the company has not used the product. The message doesn't say what kind of work it was; for work that isn't software, only the escrow part applies. The quote is translated from the messaging app's transcript of the audio.
+
 **What goes against our plan, or isn't solved.**
 
 - **Price.** All three suggested a percentage; we had planned one flat price and a subscription. We now plan a fixed price by project size, which is closer to what they asked for but still not a percentage ([How it makes money](#how-it-makes-money)).
@@ -75,7 +77,7 @@ As of 22 December 2026: **three complete answers, all from direct conversations,
 - **Instalments.** Milestones are instalments agreed up front, and the vendor can give more time (`extend`), but an overdue milestone can't be split into smaller payments: each one is deposited whole.
 - **Digital dollars.** A sales contact at another company answered only how it gets paid from abroad: mostly PayPal, then card and bank transfer. We don't count that as validation. It points to an adoption barrier: nobody we heard from mentioned being paid in digital dollars today.
 
-**Response rate.** About 18 direct messages to companies brought that one partial reply and no complete answer. A LinkedIn post, a TabNews post, a WhatsApp group of agency owners and developers, and the public form brought none. This was the week before Christmas, and only one-to-one conversations worked. Answers that arrive by 27 December will be added here, including the ones that disagree.
+**Response rate.** About 18 direct messages to companies brought that one partial reply and no complete answer. A LinkedIn post, a TabNews post, a WhatsApp group of agency owners and developers, and the public form brought none. This was the week before Christmas, and only one-to-one conversations worked. No other complete answer had arrived by 27 December. The account of 28 December, above, came after that date and is reported apart.
 
 ## Who it's for
 
