@@ -5,8 +5,8 @@
  * the tour advances when the chain confirms the action (on testnet or in the
  * mock), and it picks up where the agreement is after a reload.
  */
-import { ASSET_CODE, CONGRESS_AGREEMENT, REPO_URL, disputePeriod } from "./config";
-import { esc, fmtAmount } from "./format";
+import { CONGRESS_AGREEMENT, REPO_URL, disputePeriod } from "./config";
+import { assetCode, esc, fmtAmount } from "./format";
 import { LATE_SPLIT, disputeDays, reviewEnds } from "./status";
 import type { Milestone, Snapshot } from "./types";
 import { icon } from "./views";
@@ -43,7 +43,7 @@ const INV = 0; // inventory: due in minutes, so it can fall to read-only during 
 const REP = 1; // reports: paid and approved first, so it becomes the client's for good
 
 const cd = (until: number) => `<span class="cd" data-until="${until}"></span>`;
-const amt = (m: Milestone) => `${fmtAmount(m.terms.amount)} ${ASSET_CODE}`;
+const amt = (m: Milestone) => `${fmtAmount(m.terms.amount)} ${assetCode()}`;
 const act = (a: string, i?: number) => `[data-act="${a}"]${i === undefined ? "" : `[data-index="${i}"]`}`;
 
 /** The next thing to do, or null when the tour has nothing to say (an agreement opened by ID). */

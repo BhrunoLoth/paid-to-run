@@ -1,6 +1,6 @@
 /** Plain-language status of a milestone, derived from what the contract returns. */
-import { ASSET_CODE, disputePeriod } from "./config";
-import { fmtAmount } from "./format";
+import { disputePeriod } from "./config";
+import { assetCode, fmtAmount } from "./format";
 import type { Milestone } from "./types";
 
 export type Phase = "deposit" | "delivery" | "review" | "paid";
@@ -62,7 +62,7 @@ export const termsExpired = (milestones: Milestone[], now: number) => milestones
 
 /** "Decided by the mediator: 200 PTRUSD to vendor, 100 back to client" */
 export function mediatedLabel(m: Milestone): string {
-  return `Decided by the mediator: ${fmtAmount(m.paid)} ${ASSET_CODE} to vendor, ${fmtAmount(m.terms.amount - m.paid)} back to client`;
+  return `Decided by the mediator: ${fmtAmount(m.paid)} ${assetCode()} to vendor, ${fmtAmount(m.terms.amount - m.paid)} back to client`;
 }
 
 /** `hasMediator`: the agreement names a mediator (the dispute period is then 60 days, not 30). */

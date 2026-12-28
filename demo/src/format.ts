@@ -1,6 +1,28 @@
-import { DECIMALS } from "./config";
+import { ASSET_CODE, DECIMALS } from "./config";
 
 const UNIT = 10n ** BigInt(DECIMALS);
+
+/**
+ * The token the open agreement is paid in, as its own contract names it
+ * (`symbol()` and `name()`): every amount on screen carries this code. An
+ * agreement opened by ID may be paid in any Stellar asset (USDC, for one), so
+ * the demo's own token code is only the default while nothing is open.
+ */
+let asset: { code: string; name: string | null } = { code: ASSET_CODE, name: null };
+export const assetCode = (): string => asset.code;
+/** The asset's full name, "CODE:ISSUER" for a Stellar asset, when the token gave one. */
+export const assetName = (): string | null => asset.name;
+/** Called with every snapshot; `null` when no agreement is open. */
+export function setAsset(a: { code: string; name: string | null } | null): void {
+  asset = a ?? { code: ASSET_CODE, name: null };
+}
+
+/** A token's `symbol()` as the unit of an amount; "token" when it gave nothing printable. */
+export function unitOf(symbol: unknown): string {
+  const s = typeof symbol === "string" ? symbol.trim() : "";
+  if (s === "native") return "XLM";
+  return /^[A-Za-z0-9]{1,12}$/.test(s) ? s : "token";
+}
 
 /** 3000000000n → "300", 1234567n → "0.1234567". */
 export function fmtAmount(v: bigint): string {
