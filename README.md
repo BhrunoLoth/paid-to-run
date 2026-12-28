@@ -18,6 +18,8 @@ A software vendor and a business client sign the deal once, milestone by milesto
   cd sdk && npm ci && npm run build
   node dist/cli.js status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support --network testnet
   ```
+
+  Or without cloning, from [the package on npm](https://www.npmjs.com/package/paid-to-run-sdk): `npx -y paid-to-run-sdk status CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ stream support`
 - **Run the demo locally:** `cd demo && npm ci && npm run dev`, open http://localhost:5173, click **New demo agreement**. Add `?mock=1` to run it without a network.
 - **Three more ways to ask the same question:** an API in front of the module answers a write with [HTTP 402 Payment Required](#http-402-payment-required); [another contract](#on-chain-too-a-contract-that-follows-the-payment) refuses the write on chain, with no server in between; and `paid-to-run inspect` / `statement` [check an agreement before signing and print its receipt or payment notice](#before-signing-and-after-inspect-and-statement).
 
@@ -101,7 +103,7 @@ Small software houses and studios (5 to 50 people) that sell custom systems or v
 | Piece | State |
 |---|---|
 | Agreement contract: propose, accept, deposit, deliver, approve, dispute, settle, mediate, release, refund, extend, access | done, 72 unit tests (plus 4 ignored that record Review 5 findings accepted as designed); five AI-assisted adversarial reviews (not a professional audit; the fifth covers the mediator), every finding in [AUDIT.md](AUDIT.md); the deployed WASM rebuilds byte for byte from this source: CI checks the build against the hash recorded in `deployments/` and downloads the code of both testnet agreements to compare it with the same hash, and [anyone can do the same](AGENTS.md#check-that-testnet-runs-this-source-about-3-minutes). GitHub also keeps a signed build attestation for that hash: `gh attestation verify` passed on the code fetched from testnet, and the same section says how to repeat it |
-| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 51 unit tests; installs into another project as a package ([sdk/README.md](sdk/README.md)) |
+| TypeScript SDK: `access(module)`, `canWrite`, cache, offline policy, HTTP 402 guard (`requireModule`, `guardFetch`), `verifyBuild`, `checkCode`, `inspect`, `statement`; `paid-to-run status`, `verify`, `inspect` and `statement` CLI | done, 51 unit tests; on npm as [`paid-to-run-sdk`](https://www.npmjs.com/package/paid-to-run-sdk) ([sdk/README.md](sdk/README.md)) |
 | `scripts/deploy-testnet.sh`: live-demo agreement from scratch (fresh accounts, demo token) | done |
 | `scripts/congress-case.sh`: the real case replayed on testnet in about 3 minutes | done |
 | Testnet deployments of the current contract | done: [congress case](https://stellar.expert/explorer/testnet/contract/CBSH4FYE3L2U3SCJCCCXPFUHJF52ADI4AX72DPL3YJOWDJ3JKA2VHCJJ) (`stream` Perpetual, `support` ReadOnly) and [live demo](https://stellar.expert/explorer/testnet/contract/CD4ABRC5DCIIZNGTQKJU4K2HHDAMTPJLQKEDTUZUD2X4EYYABI6TZTQG); every transaction hash in [deployments/](deployments) |
@@ -146,7 +148,7 @@ stellar contract invoke --id <AGREEMENT_ID> --source <client-key> --network test
 
 `paid-to-run inspect <AGREEMENT_ID>` says first whether the address runs the published code, then prints the token and the total to restate (`--total` takes base units: 7 decimals for a Stellar asset, so 7.00 is `70000000`).
 
-Using the SDK in the vendor's software (it isn't on npm yet; [sdk/README.md](sdk/README.md#install) installs it into another project from a tarball in three commands):
+Using the SDK in the vendor's software (`npm install paid-to-run-sdk`; [sdk/README.md](sdk/README.md) has the details):
 
 ```ts
 import { PaidToRun } from "paid-to-run-sdk";

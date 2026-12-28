@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Ask a paid-to-run agreement on Stellar what your software may do with a module.",
   "license": "MIT",
+  "author": "Valhalla Over Digital",
+  "homepage": "https://github.com/BhrunoLoth/paid-to-run/tree/main/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/BhrunoLoth/paid-to-run/issues"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,7 +17,8 @@
   "files": [
     "dist",
     "examples",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.12"
